@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises'
 import { defineConfig } from 'vite'
 import { resolve } from 'path'
 import vue from '@vitejs/plugin-vue'
-import { execSync } from 'child_process';
+//import { execSync } from 'child_process';
 import vueDevTools from 'vite-plugin-vue-devtools'
 
 // https://vite.dev/config/
@@ -15,6 +15,7 @@ export default defineConfig(({ mode }) => ({
     vueDevTools(),
    {
       name: "Cleaning assets folder",
+      apply: 'build',
      async buildStart() {
        await rm(resolve(import.meta.dirname, '../backend/static/assets'), { recursive: true, force: true });
      }
@@ -26,6 +27,7 @@ export default defineConfig(({ mode }) => ({
   }, 
   test: {
     environment: "jsdom",
+     globals: true,
   },
   resolve: {
     alias: {

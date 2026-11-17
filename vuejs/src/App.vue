@@ -37,13 +37,13 @@ const pho = ref({ active: -1, nButtons: 0, info: "", text: "", list: [], playerI
 const corr = ref({ active: -1, nButtons: 0, info: "", text: "", list: [], playerID: "corrID.AudioPlayer" })
 const raw = ref({ active: -1, nButtons: 0, info: "", text: "", list: [], playerID: "rawID.AudioPlayer" })
 const prefix = ref(''); // current sentence prefix+suff, calculated here with corrections, for use with rerecord.
-const suffix = ref(''); // could move into currentSeg structure, though we don't need to update it until analyze/rerecord.
+const suffix = ref(''); // could move into currentSeg structure, though don't need to update until analyze/rerecord.
 const onlyPartialWords = ref(false);
 const isAnalyzing = ref(false);
 const isRecognizing = ref(false);
 
 const checked = ref(false); // just for testing.
-const provide_prefix = ref(true); //more testing
+const providePrefix = ref(true); //more testing
 const radioFullSentence = ref(false); // status of radio buttons
 
 const scrollContainer = ref(null); // vue language feature: initialises to element with ref scrollContainer
@@ -90,10 +90,10 @@ function soundPause(recorder) {
 }
 
 function soundStop(recorder) {
-  //TODO: fix this!
-  if (recorder.mediaRecorder.stream) {
-    stream.getTracks().forEach(track => track.stop()); // just to kill browser icon
-  }
+  //TODO: fix this! eslint says not defined ..
+ // if (recorder.mediaRecorder.stream) {
+ //   stream.getTracks().forEach(track => track.stop()); // just to kill browser icon
+ // }
   recorder.isRecordingPaused = false;
   recorder.isRecordingNow = false;
   recorder.isAudioAvail = true;
@@ -443,7 +443,7 @@ async function callAnalyze(text, l) {
   const url = new URL(`${APIHOST}/analyze`);
   url.searchParams.set('start', currentSeg.value.start);
   url.searchParams.set('end', currentSeg.value.end); 
-  if (provide_prefix.value) {
+  if (providePrefix.value) {
     url.searchParams.set('useprefixes',true); 
     url.searchParams.set("prefix", prefix.value);
     url.searchParams.set("suffix", suffix.value);
@@ -593,11 +593,17 @@ function linkDictionary(ph, index, struct, idPrefix) {
       </h2>
       <div class="row pb-1 justify-content-center">
         <div class="col-auto">
-          Language:
+          <label for="langselect">Language:</label>
         </div>
         <div class="col-auto">
-          <select id="langselect" class="form-select-sm">
-            <option selected value="">
+          <select
+            id="langselect"
+            class="form-select-sm"
+          >
+            <option
+              selected
+              value=""
+            >
               Automatic
             </option>
             <option value="pt">
@@ -609,10 +615,13 @@ function linkDictionary(ph, index, struct, idPrefix) {
           </select>
         </div>
         <div class="col-auto">
-          Model size:
+          <label for="modelselect">Model size:</label>
         </div>
         <div class="col-auto">
-          <select id="modelselect" class="form-select-sm">
+          <select
+            id="modelselect"
+            class="form-select-sm"
+          >
             <option value="tiny">
               Tiny
             </option>
@@ -638,104 +647,221 @@ function linkDictionary(ph, index, struct, idPrefix) {
           PAUSED
         </div>
         <div v-show="mainRecorder.isAudioAvail">
-          <audio id="RecAudioPlayer" ref="RecAudioPlayer" preload="none" controls></audio>
+          <audio
+            id="RecAudioPlayer"
+            ref="RecAudioPlayer"
+            aria-label="User Audio Recording"
+            preload="none"
+            controls
+          ></audio>
         </div>
       </div>
       <p class="text-center">
-        <button class=" btn btn-secondary" :disabled="!mainRecorder.isAudioAvail && !mainRecorder.isRecordingPaused"
-          @click="clearAudio(mainRecorder)">
+        <button
+          class=" btn btn-secondary"
+          :disabled="!mainRecorder.isAudioAvail && !mainRecorder.isRecordingPaused"
+          @click="clearAudio(mainRecorder)"
+        >
           <font-awesome-icon icon="circle-xmark" /> Clear
         </button>
-        <button class="btn btn-danger"
-          @click="mainRecorder.isRecordingNow ? soundPause(mainRecorder) : soundRecord(mainRecorder)">
+        <button
+          class="btn btn-danger"
+          @click="mainRecorder.isRecordingNow ? soundPause(mainRecorder) : soundRecord(mainRecorder)"
+        >
           <font-awesome-icon :icon="mainRecorder.isRecordingNow ? 'circle-pause' : 'microphone'" />
           {{ mainRecorder.isRecordingNow ? "Pause" : "Record" }}
         </button>
-        <button class="btn btn-secondary" :disabled="!mainRecorder.isRecordingNow && !mainRecorder.isRecordingPaused"
-          @click="soundStop(mainRecorder)">
+        <button
+          class="btn btn-secondary"
+          :disabled="!mainRecorder.isRecordingNow && !mainRecorder.isRecordingPaused"
+          @click="soundStop(mainRecorder)"
+        >
           <font-awesome-icon icon="circle-stop" />
           Stop
         </button>
-        <button class="btn btn-secondary" :disabled="!mainRecorder.isAudioAvail" @click="doRecog()">
+        <button
+          class="btn btn-secondary"
+          :disabled="!mainRecorder.isAudioAvail"
+          @click="doRecog()"
+        >
           <font-awesome-icon icon="circle-check" />
           {{ isRecognizing? "Recognizing..." : "Recognize" }}
         </button>
-        <button class="btn btn-secondary" @click="makePreset()">
+        <button
+          class="btn btn-secondary"
+          @click="makePreset()"
+        >
           Preset
         </button>
       </p>
     </div>
   </div>
   <!---- WORD LIST PANEL ---->
-  <div v-show="wordsList.length > 0" class="bg-white rounded-3 border border-2 border-slate-200 shadow-sm "
-    style="margin-top:10px">
+  <div
+    v-show="wordsList.length > 0"
+    class="bg-white rounded-3 border border-2 border-slate-200 shadow-sm "
+    style="margin-top:10px"
+  >
     <span justify-content="left">{{ onlyPartialWords ? "Click to correct words, or wait for analysis:" :
       "Click on words to analyze and correct:" }}</span>
-    <button justify-content="right" class="btn btn-secondary myclearbutton" @click="wordListToClipboard()">
+    <button
+      justify-content="right"
+      class="btn btn-secondary myclearbutton"
+      title="Copy to Clipboard"
+      aria-label="Copy to Clipboard"
+      @click="wordListToClipboard()"
+    >
       <font-awesome-icon icon="copy" />
     </button>
-    <button justify-content="right" class="btn btn-secondary myclearbutton" @click="wordListReset()">
+    <button
+      justify-content="right"
+      class="btn btn-secondary myclearbutton"
+      title="Clear Selection"
+      aria-label="Clear Selection"
+      @click="wordListReset()"
+    >
       <font-awesome-icon icon="circle-xmark" />
     </button>
-    <div class="container " style="flex-wrap: wrap; min-height: 120px">
-      <button v-for="(word, index) in wordsList" :key="`w-${index}`"
-        class="px-2.5 py-2.5 rounded-3 fw-bold border text-start align-items-center gap-2 select-none" :class="word.active ? 'token-btn-active' :
+    <div
+      class="container "
+      style="flex-wrap: wrap; min-height: 120px"
+    >
+      <button
+        v-for="(word, index) in wordsList"
+        :key="`w-${index}`"
+        class="px-2.5 py-2.5 rounded-3 fw-bold border text-start align-items-center gap-2 select-none"
+        :class="word.active ? 'token-btn-active' :
           word.disabled ? 'token-btn-disabled' : word.unlikely ? 'token-btn-unlikely' : 'token-btn'"
-        @click="toggleAndUpdateSeg(word)">
+        :aria-pressed="Boolean(word.active)"
+        @click="toggleAndUpdateSeg(word)"
+      >
         {{ word.disabled ? word.correction : word.text }}
       </button>
     </div>
   </div>
   <!--CORRECTION PANEL -->
-  <div v-show="currentSeg.text" class="bg-white container rounded-3 border border-2 border-slate-200 shadow-sm ">
-    Correction for <strong>{{ currentSeg.text }} </strong> :
+  <div
+    v-show="currentSeg.text"
+    class="bg-white container rounded-3 border border-2 border-slate-200 shadow-sm "
+  >
+    <label for="corrText">Correction for <strong>{{ currentSeg.text }} </strong>:</label>
     <div class="hstack gap-1">
-      <input v-model="correctText" type="text" name="corrText" class="form-control" :placeholder="currentSeg.text" />
-      <button class="btn btn-primary" :disabled="onlyPartialWords || isAnalyzing" @click="getLetters">
-        {{isAnalyzing?"Analyzing...":"Analyze"}} 
+      <input
+        id="corrText"
+        v-model="correctText"
+        type="text"
+        name="corrText"
+        class="form-control"
+        :placeholder="currentSeg.text"
+      />
+      <button
+        class="btn btn-primary"
+        :disabled="onlyPartialWords || isAnalyzing"
+        @click="getLetters"
+      >
+        {{ isAnalyzing?"Analyzing...":"Analyze" }} 
       </button>
-      <button class="btn btn-secondary" :disabled="(correctText == '' && !currentSeg.more)" @click="correctWordsList">
+      <button
+        class="btn btn-secondary"
+        :disabled="(correctText == '' && !currentSeg.more)"
+        @click="correctWordsList"
+      >
         Continue
       </button>
-      <button class="text-nowrap btn btn-secondary" @click="playAudioInside">
-        <font-awesome-icon icon="circle-play" /> <audio id="segAudioPlayer" ref="segAudioPlayer"> </audio> Clip
+      <button
+        class="text-nowrap btn btn-secondary"
+        title="Clip From Original Audio"
+        aria-label="Selected Audio Clip"
+        @click="playAudioInside"
+      >
+        <font-awesome-icon icon="circle-play" /> <audio
+          id="segAudioPlayer"
+          ref="segAudioPlayer"
+        > </audio> Clip
       </button>
     </div>
   </div>
   <!---- LETTERS LIST PANEL ---->
   <!--BEST GUESS-->
-  <div v-show="pho.list.length > 0" class="bg-white rounded-3 border border-2 border-slate-200 shadow-sm"
-    @click="pho.active = -1">
+  <div
+    v-show="pho.list.length > 0"
+    class="bg-white rounded-3 border border-2 border-slate-200 shadow-sm"
+    @click="pho.active = -1"
+  >
     <div class="container d-flex justify-content-between align-items-top">
       <h5>Best Guess</h5>
       <span> {{ pho.text }}</span> <!--TODO: <span> Distance /Confidence</span> -->
-      <button class="btn btn-secondary" @click.stop="playAudioInside">
+      <button
+        class="btn btn-secondary"
+        title="Computer Pronouncing Its Best Guess"
+        aria-label="Play Synth of Best Guess"
+        @click.stop="playAudioInside"
+      >
         <font-awesome-icon icon="circle-play" /> <audio id="phoID.AudioPlayer"></audio> Synth
       </button>
     </div>
     <div class="container phon-row">
-      <div v-for="(l, index) in pho.list" :key="`ph-${index}`" class="col myletter" 
-       :style="{ 'flex': ' 0 0 ' + l.width * PHONWIDTH + 'rem' }"
-        @click.stop="pho = linkDictionary(l.text, index, pho, 'phoID')">
-        <div v-for="(brick, index2) in l.bricks" :key="`ph-${index}-${index2}`" class="row" :class="brick">
+      <div
+        v-for="(l, index) in pho.list"
+        :key="`ph-${index}`"
+        class="col myletter" 
+        :style="{ 'flex': ' 0 0 ' + l.width * PHONWIDTH + 'rem' }"
+        role="button"
+        tabindex="0"
+        :aria-label="'Look up phoneme ' + (l.text || 'silence')"
+        :aria-pressed="index === pho.active"
+        @click.stop="pho = linkDictionary(l.text, index, pho, 'phoID')"
+        @keydown.enter.stop.prevent="pho = linkDictionary(l.text, index, pho, 'phoID')"
+        @keydown.space.stop.prevent="pho = linkDictionary(l.text, index, pho, 'phoID')"
+      >
+        <div
+          v-for="(brick, index2) in l.bricks"
+          :key="`ph-${index}-${index2}`"
+          class="row"
+          :class="brick"
+        >
         </div>
         <div :class="index == pho.active ? 'myphoneme-active' : l.text == '' ? 'myphoneme-blank' : 'myphoneme'">
           {{ l.text }}
         </div>
       </div> 
     </div>
-    <div v-show="pho.active >= 0" @click.stop="">
+    <div
+      v-show="pho.active >= 0"
+      @click.stop=""
+    >
       <div class="container d-flex flex-nowrap justify-content-between align-items-center">
         <div> {{ pho.info }} </div>
         <div class="text-end">
-          <a id="phoID.Dict" href="" target="wikiTab">Wikipedia</a>
-          <button class="btn btn-secondary" @click.stop="playAudioInside">
+          <a
+            id="phoID.Dict"
+            href=""
+            target="wikiTab"
+          >Wikipedia</a>
+          <button
+            class="btn btn-secondary"
+            title="Wikipedia Sample Recording"
+            aria-label="Play from Wikipedia"
+            @click.stop="playAudioInside"
+          >
             <font-awesome-icon icon="circle-play" />Wiki<audio id="phoID.WAudio1"></audio>
           </button>
-          <button v-show="pho.nButtons > 1" class="btn btn-secondary" @click="playAudioInside">
+          <button
+            v-show="pho.nButtons > 1"
+            class="btn btn-secondary"
+            title="Wikipedia Sample Recording 2"
+            aria-label="Play from Wikipedia 2"
+            @click="playAudioInside"
+          >
             <font-awesome-icon icon="circle-play" />(2)<audio id="phoID.WAudio2"></audio>
           </button>
-          <button v-show="pho.nButtons > 2" class="btn btn-secondary" @click="playAudioInside">
+          <button
+            v-show="pho.nButtons > 2"
+            class="btn btn-secondary"
+            title="Wikipedia Sample Recording 3"
+            aria-label="Play from Wikipedia 3"
+            @click="playAudioInside"
+          >
             <font-awesome-icon icon="circle-play" />(3)<audio id="phoID.WAudio3"></audio>
           </button>
         </div>
@@ -743,37 +869,84 @@ function linkDictionary(ph, index, struct, idPrefix) {
     </div>
     <hr />
     <!--CORRECT ANSWER-->
-    <div v-show="corr.list.length > 0" @click="corr.active = -1">
+    <div
+      v-show="corr.list.length > 0"
+      @click="corr.active = -1"
+    >
       <div class="container d-flex justify-content-between align-items-top">
         <h5>Correct Answer</h5>
         <span>{{ corr.text }}</span>
-        <button class="btn btn-secondary" @click.stop="playAudioInside">
+        <button
+          class="btn btn-secondary"
+          title="Computer Pronouncing Correct Text"
+          aria-label="Play Synth of Correct"
+          @click.stop="playAudioInside"
+        >
           <font-awesome-icon icon="circle-play" /> <audio id="corrID.AudioPlayer"> </audio>Synth
         </button>
       </div>
       <div class="container phon-row">
-        <div v-for="(l, index) in corr.list" :key="`cor-${index}`" 
+        <div
+          v-for="(l, index) in corr.list"
+          :key="`cor-${index}`" 
           class="col myletter"
-          :style="{'flex': ' 0 0 ' + l.width * PHONWIDTH +'rem' } " @click.stop="corr = linkDictionary(l.text, index, corr, 'corrID')">
-          <div v-for="(brick, index2) in l.bricks" :key="`cor-${index}-${index2}`" class="row" :class="brick">
+          :style="{'flex': ' 0 0 ' + l.width * PHONWIDTH +'rem' } "
+          role="button"
+          tabindex="0"
+          :aria-label="'Look up phoneme ' + (l.text || 'silence')"
+          :aria-pressed="index === corr.active"
+          @click.stop="corr = linkDictionary(l.text, index, corr, 'corrID')"
+          @keydown.enter.stop.prevent="corr = linkDictionary(l.text, index, corr, 'corrID')"
+          @keydown.space.stop.prevent="corr = linkDictionary(l.text, index, corr, 'corrID')"
+        >
+          <div
+            v-for="(brick, index2) in l.bricks"
+            :key="`cor-${index}-${index2}`"
+            class="row"
+            :class="brick"
+          >
           </div>
           <div :class="index == corr.active ? 'myphoneme-active' : l.text == '' ? 'myphoneme-blank' : 'myphoneme'">
             {{ l.text }}
           </div> 
         </div>
       </div>
-      <div v-show="corr.active >= 0" @click.stop="">
+      <div
+        v-show="corr.active >= 0"
+        @click.stop=""
+      >
         <div class="container d-flex flex-nowrap justify-content-between align-items-center">
           <div>{{ corr.info }}</div>
           <div class="text-end">
-            <a id="corrID.Dict" href="" target="wikiTab">Wikipedia</a>
-            <button class="btn btn-secondary" @click.stop="playAudioInside">
+            <a
+              id="corrID.Dict"
+              href=""
+              target="wikiTab"
+            >Wikipedia</a>
+            <button
+              class="btn btn-secondary"
+              title="Wikipedia Sample Recording"
+              aria-label="Play from Wikipedia"
+              @click.stop="playAudioInside"
+            >
               <font-awesome-icon icon="circle-play" />Wiki<audio id="corrID.WAudio1"></audio>
             </button>
-            <button v-show="corr.nButtons > 1" class="btn btn-secondary" @click="playAudioInside">
+            <button
+              v-show="corr.nButtons > 1"
+              class="btn btn-secondary"
+              title="Wikipedia Sample Recording 2"
+              aria-label="Play from Wikipedia 2"
+              @click="playAudioInside"
+            >
               <font-awesome-icon icon="circle-play" />(2)<audio id="corrID.WAudio2"></audio>
             </button>
-            <button v-show="corr.nButtons > 2" class="btn btn-secondary" @click="playAudioInside">
+            <button
+              v-show="corr.nButtons > 2"
+              class="btn btn-secondary"
+              title="Wikipedia Sample Recording 3"
+              aria-label="Play from Wikipedia 3"
+              @click="playAudioInside"
+            >
               <font-awesome-icon icon="circle-play" />(3)<audio id="corrID.WAudio3"></audio>
             </button>
           </div>
@@ -782,18 +955,42 @@ function linkDictionary(ph, index, struct, idPrefix) {
     </div>
     <hr />
     <!--RAW ANSWER-->
-    <div v-show="raw.list.length > 0" @click="raw.active = -1">
+    <div
+      v-show="raw.list.length > 0"
+      @click="raw.active = -1"
+    >
       <div class="container d-flex justify-content-between align-items-top">
         <h5>Raw Answer</h5> <span>{{ raw.text }}</span>
-        <button id="rawSynth" class="btn btn-secondary" @click="playAudioInside">
+        <button
+          id="rawSynth"
+          class="btn btn-secondary"
+          title="Computer Pronouncing What It Heard"
+          aria-label="Play Raw"
+          @click="playAudioInside"
+        >
           <font-awesome-icon icon="circle-play" /> <audio id="rawID.AudioPlayer"> </audio>Synth
         </button>
       </div>
       <div class="container phon-row">
-        <div v-for="(l, index) in raw.list" :key="`raw-${index}`" class="col myletter" 
+        <div
+          v-for="(l, index) in raw.list"
+          :key="`raw-${index}`"
+          class="col myletter"
           :style="{'flex': ' 0 0 ' + l.width * PHONWIDTH +'rem' } "
-          @click.stop="linkDictionary(l.text, index, raw, 'rawID')">
-          <div v-for="(brick, index2) in l.bricks" :key="`raw-${index}-${index2}`" class="row" :class="brick">
+          role="button"
+          tabindex="0"
+          :aria-label="'Look up phoneme ' + (l.text || 'silence')"
+          :aria-pressed="index === raw.active"
+          @click.stop="linkDictionary(l.text, index, raw, 'rawID')"
+          @keydown.enter.stop.prevent="linkDictionary(l.text, index, raw, 'rawID')"
+          @keydown.space.stop.prevent="linkDictionary(l.text, index, raw, 'rawID')"
+        >
+          <div
+            v-for="(brick, index2) in l.bricks"
+            :key="`raw-${index}-${index2}`"
+            class="row"
+            :class="brick"
+          >
           </div>
           <div :class="index == raw.active ? 'myphoneme-active' : l.text == '' ? 'myphoneme-blank' : 'myphoneme'">
             {{
@@ -801,81 +998,155 @@ function linkDictionary(ph, index, struct, idPrefix) {
           </div>
         </div>
       </div>
-      <div v-show="raw.active >= 0" @click.stop="">
+      <div
+        v-show="raw.active >= 0"
+        @click.stop=""
+      >
         <div class="container d-flex flex-nowrap justify-content-between align-items-center">
           <div>{{ raw.info }}</div>
           <div class="text-end">
-            <a id="rawID.Dict" href="" target="wikiTab">Wikipedia</a>
-            <button class="btn btn-secondary" @click="playAudioInside">
+            <a
+              id="rawID.Dict"
+              href=""
+              target="wikiTab"
+            >Wikipedia</a>
+            <button
+              class="btn btn-secondary"
+              title="Wikipedia Sample Recording"
+              aria-label="Play from Wikipedia"
+              @click="playAudioInside"
+            >
               <font-awesome-icon icon="circle-play" />Wiki<audio id="rawID.WAudio1"></audio>
             </button>
-            <button v-show="raw.nButtons > 1" class="btn btn-secondary" @click="playAudioInside">
+            <button
+              v-show="raw.nButtons > 1"
+              class="btn btn-secondary"
+              title="Wikipedia Sample Recording 2"
+              aria-label="Play from Wikipedia 2"
+              @click="playAudioInside"
+            >
               <font-awesome-icon icon="circle-play" />(2)<audio id="rawID.WAudio2"></audio>
             </button>
-            <button v-show="raw.nButtons > 2" class="btn btn-secondary" @click="playAudioInside">
+            <button
+              v-show="raw.nButtons > 2"
+              class="btn btn-secondary"
+              title="Wikipedia Sample Recording 3"
+              aria-label="Play from Wikipedia 3"
+              @click="playAudioInside"
+            >
               <font-awesome-icon icon="circle-play" />(3)<audio id="rawID.WAudio3"></audio>
             </button>
           </div>
         </div>
       </div>
     </div>
-  <!--- TIPS -->
-    <div v-for="(tip, index) in tips" :key="`tip-${index}`">
-      {{tip}}
+    <!--- TIPS -->
+    <div
+      v-for="(tip, index) in tips"
+      :key="`tip-${index}`"
+    >
+      {{ tip }}
     </div>
   </div>
  
   <!--TODO: RERECORD PANEL-->
-  <div v-show="corr.text != ''" class="bg-white rounded-3 border border-2 border-slate-200 p-3 shadow-sm">
+  <div
+    v-show="corr.text != ''"
+    class="bg-white rounded-3 border border-2 border-slate-200 p-3 shadow-sm"
+  >
     <div class="d-flex align-items-start justify-content-between rounded bg-white">
-      <button class="btn btn-danger text-nowrap"
-        @click="reRecorder.isRecordingNow ? soundStop(reRecorder) : soundRecord(reRecorder)">
+      <button
+        class="btn btn-danger text-nowrap"
+        @click="reRecorder.isRecordingNow ? soundStop(reRecorder) : soundRecord(reRecorder)"
+      >
         <font-awesome-icon :icon="reRecorder.isRecordingNow ? 'circle-stop' : 'microphone'" />
         {{ reRecorder.isRecordingNow ? "Stop" : "ReRecord" }}
-        <audio id="ReRecAudioPlayer" ref="ReRecAudioPlayer"></audio>
+        <audio
+          id="ReRecAudioPlayer"
+          ref="ReRecAudioPlayer"
+        ></audio>
       </button>
       Carefully repeat one of the options below.
       <div>
-        <button class="btn btn-secondary px-4 text-nowrap" :disabled="!reRecorder.isAudioAvail" @click="getRetry()">
+        <button
+          class="btn btn-secondary px-4 text-nowrap"
+          :disabled="!reRecorder.isAudioAvail"
+          @click="getRetry()"
+        >
           <font-awesome-icon icon="circle-check" /> Retry
         </button>
       </div>
     </div>
     <div class="form-check">
-      <input id="radio1" v-model="radioFullSentence" class="form-check-input" type="radio" name="radioReRec"
-        :value="false" />
-      <label class="form-check-label d-block text-wrap" for="radio1">
+      <input
+        id="radio1"
+        v-model="radioFullSentence"
+        class="form-check-input"
+        type="radio"
+        name="radioReRec"
+        :value="false"
+      />
+      <label
+        class="form-check-label d-block text-wrap"
+        for="radio1"
+      >
         &ldquo;{{ corr.text }}&rdquo;
       </label>
     </div>
     <div class="form-check">
-      <input id="radio2" v-model="radioFullSentence" class="form-check-input" type="radio" name="radioReRec"
-        :value="true" />
-      <label class="form-check-label d-block text-wrap" for="radio2">
+      <input
+        id="radio2"
+        v-model="radioFullSentence"
+        class="form-check-input"
+        type="radio"
+        name="radioReRec"
+        :value="true"
+      />
+      <label
+        class="form-check-label d-block text-wrap"
+        for="radio2"
+      >
         &ldquo;{{ prefix }} {{ corr.text }} {{ suffix }}&rdquo;
       </label>
     </div>
     <div class="form-check">
-      <input id="checkbox" v-model="checked" type="checkbox" />
-      <label for="checkbox">Beam search test {{ checked }}</label>
+      <input
+        id="beamSearchCheckbox"
+        v-model="checked"
+        type="checkbox"
+      />
+      <label for="beamSearchCheckbox">Beam search test {{ checked }}</label>
     </div>
     <div class="form-check">
-      <input id="checkbox" v-model="provide_prefix" type="checkbox" />
-      <label for="checkbox">Test provide prefix {{ provide_prefix }}</label>
+      <input
+        id="providePrefixCheckbox"
+        v-model="providePrefix"
+        type="checkbox"
+      />
+      <label for="providePrefixCheckbox">Test provide prefix {{ providePrefix }}</label>
     </div>
   </div>
   <!---- PROGRESS LOG PANEL ---->
   <div class="bg-light w-100  rounded-3 border border-2 border-slate-200 shadow-sm">
     <p>Server Info:</p>
-    <div ref="scrollContainer" style="height: 120px; scroll-behavior: smooth;"
-      class="bg-light overflow-y-scroll w-100 ">
-      <div v-for="(message, index) in messages" :key="`mess-${index}`"
-        class="text-muted font-monospace small ps-1 lh-1">
+    <div
+      ref="scrollContainer"
+      style="height: 120px; scroll-behavior: smooth;"
+      class="bg-light overflow-y-scroll w-100 "
+    >
+      <div
+        v-for="(message, index) in messages"
+        :key="`mess-${index}`"
+        class="text-muted font-monospace small ps-1 lh-1"
+      >
         {{ message }}
       </div>
     </div>
   </div>
-  <div v-show="raw.list.length > 0" font-size="-2">
+  <div
+    v-show="raw.list.length > 0"
+    font-size="-2"
+  >
     <footer class="text-muted small-caps-legal lh-sm ps-2">
       Copyright 2026 SFK made with WhisperX + Espeak + Piper + Wav2Vec2 + Flask + VueJS. Includes links to audio
       files from <a href="https://commons.wikimedia.org/wiki/Main_Page">Wikimedia Commons</a> under the terms of the
@@ -883,7 +1154,7 @@ function linkDictionary(ph, index, struct, idPrefix) {
         Commons Attribution-Share Alike 3.0 Unported</a> license. See documentation.
     </footer>
   </div>
- <!-- <RouterView /> -->
+  <!-- <RouterView /> -->
 </template>
 
 <style>

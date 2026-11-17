@@ -1,11 +1,8 @@
 import { render, screen, fireEvent } from '@testing-library/vue';
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import '@testing-library/jest-dom/vitest'; // toBeVisible etc. lots of handy fns
 import { nextTick } from 'vue';
-import { setTimeout } from 'timers/promises';
 import App from "./App.vue";
-import { vi } from 'vitest';
-import eslintConfig from '../eslint.config.js';
 
 // say that window.isSecureContext is true so recorder  doesn't exit early
 vi.stubGlobal('isSecureContext', true);
@@ -18,14 +15,14 @@ class FakeMediaStream {
 vi.stubGlobal('MediaStream', FakeMediaStream);
 
 class FakeMediaRecorder {
-    static isTypeSupported(mimeType) {
+    static isTypeSupported(_mimeType) {
         return true;
     }
     constructor(stream, options) {
         this.stream = stream;
         this.options = options;
     }
-    addEventListener(event, callback) {
+    addEventListener(_event, _callback) {
     
     }
     start() { }
@@ -34,13 +31,19 @@ class FakeMediaRecorder {
 }
 vi.stubGlobal('MediaRecorder', FakeMediaRecorder);
 
-
-vi.stubGlobal('navigator', {
-    ...global.navigator,
-    mediaDevices: {
+Object.defineProperty(navigator, 'mediaDevices', {
+    value: {
         getUserMedia: vi.fn().mockResolvedValue(new FakeMediaStream()),
-    }
-});
+    },
+    configurable: true,
+})
+
+const PRESET_WORDS = [
+    "Rotei", "que", "primeiro.", "Todos", "os", "seres", "humanos", "nascem", "livros", "e",
+    "iguais,", "em", "dignidade", "e", "em", "direitos.", "Doutado", "se", "trazá-lo", "de",
+    "consciência,", "devem", "agir", "uns", "por", "com", "os", "outros", "em", "espírito",
+    "de", "fatraidade.",
+];
 
 describe("Tabs.vue", () => {
     it("records audio", async () => {
@@ -50,18 +53,100 @@ describe("Tabs.vue", () => {
         const audioPlayer = container.querySelector('#RecAudioPlayer');
         // screen.debug(audioPlayer);
         expect(audioPlayer).not.toBeVisible();
-        const buttons = await screen.findAllByRole("button");
-        expect(buttons).toHaveLength(5);
-        expect(buttons[2].hasAttribute('disabled')).toBeTruthy();
-        expect(buttons[1].textContent).toContain('Record');
-        await fireEvent.click(buttons[1]);
+        const clearButton = screen.getByRole("button", { name: "Clear" });
+        const recordButton = screen.getByRole("button", { name: "Record" });
+        const stopButton = screen.getByRole("button", { name: "Stop" });
+        expect(clearButton).toBeDisabled();
+        expect(stopButton).toBeDisabled();
+        expect(recordButton).toBeInTheDocument();
+        await fireEvent.click(recordButton);
         await nextTick();  
-        //screen.debug(buttons[2]);
-        expect(buttons[2].hasAttribute('disabled')).toBeFalsy();
-        expect(buttons[1].textContent).toContain("Pause");
-        await fireEvent.click(buttons[2]);
-        expect(buttons[2].hasAttribute('disabled')).toBeTruthy();
+        expect(stopButton).toBeEnabled();
+        expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
+        await fireEvent.click(stopButton);
+        expect(stopButton).toBeDisabled();
+        expect(clearButton).toBeEnabled();
         expect(audioPlayer).toBeVisible();
+        expect(audioPlayer).toHaveAttribute("aria-label", "User Audio Recording");
+    });
 
+    it("reaches Preset Ready with every preset word unselected and enabled", async () => {
+        class FakeEventSource {
+            static CLOSED = 2;
+            static instances = [];
+
+            constructor(url) {
+                this.url = url;
+                this.readyState = 1;
+                FakeEventSource.instances.push(this);
+            }
+
+            emit(data) {
+                return this.onmessage({ data });
+            }
+        }
+
+        const recognition = {
+            is_partial: false,
+            lang: "pt",
+            words: PRESET_WORDS.map((word, idx) => ({
+                word, sent: Math.trunc(idx/5), start: idx, end: idx + 0.5, idx,
+            })),
+        };
+        const fetchMock = vi.fn(async (url) => {
+            if (url.endsWith("/start_recog")) {
+                return { ok: true, status: 202, statusText: "ACCEPTED" };
+            }
+            if (url.endsWith("/get_recog")) {
+                return { ok: true, json: async () => recognition };
+            }
+            throw new Error(`Unexpected request: ${url}`);
+        });
+
+        vi.stubGlobal("EventSource", FakeEventSource);
+        vi.stubGlobal("URL", { revokeObjectURL: vi.fn() });
+        vi.stubGlobal("fetch", fetchMock);
+
+        const { container } = render(App);
+
+        await fireEvent.click(screen.getByRole("button", { name: "Preset" }));
+        const progress = FakeEventSource.instances[0];
+        await progress.emit("Starting log and so on");
+
+        await screen.findByRole("button", { name: "Recognizing..." });
+
+        const startRequest = fetchMock.mock.calls.find(([url]) => url.endsWith("/start_recog"));
+        expect(startRequest).toBeDefined();
+        expect(startRequest[1].method).toBe("POST");
+        expect(startRequest[1].body.get("serverfile")).toBe("preset.mp3");
+        expect(startRequest[1].body.get("audio")).toBeNull();
+
+        await progress.emit("READY COMPLETE");
+
+        expect(fetchMock).toHaveBeenCalledWith(
+            expect.stringMatching(/get_recog/),
+        );
+        const wordButtons = container.querySelectorAll(".token-btn");
+        expect(wordButtons).toHaveLength(PRESET_WORDS.length);
+        expect(Array.from(wordButtons).every(button =>
+            !button.disabled && button.getAttribute("aria-pressed") === "false")).toBe(true);
+        expect(screen.queryByRole("textbox", { name: /Correction for/ })).not.toBeInTheDocument();
+        await fireEvent.click(wordButtons[0]);
+        expect(wordButtons[0].getAttribute("aria-pressed")==="true").toBe(true);
+        expect(screen.getByRole("textbox", { name: /Correction for Rotei/ })).toBeInTheDocument();
+        await fireEvent.click(wordButtons[0]);
+        await fireEvent.click(wordButtons[4]);
+        await fireEvent.click(wordButtons[5]);
+        expect(screen.getByRole("textbox", { name: /Correction for os/ })).toBeInTheDocument();
+        await fireEvent.click(wordButtons[4]);
+        await fireEvent.click(wordButtons[6]);
+        await fireEvent.click(wordButtons[8]);
+        expect(screen.getByRole("textbox", { name: /Correction for seres humanos/ })).toBeInTheDocument();
+
+        expect(screen.getByRole("button", { name: "Copy to Clipboard" }))
+            .toHaveAttribute("title", "Copy to Clipboard");
+        expect(screen.getByRole("button", { name: "Clear Selection" }))
+            .toHaveAttribute("title", "Clear Selection");
+        expect(screen.getByRole("button", { name: "Recognize" })).toBeInTheDocument();
     });
 });

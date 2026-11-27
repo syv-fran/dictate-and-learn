@@ -17,30 +17,15 @@ def synthesize(phones: str, voice:PiperVoice):
     audio_buffer.seek(0)
     return audio_buffer
 
-
-def download_piper_voice(voice_name: str, voice_dir: Path):
-    logger = logging.getLogger("DAL")
-    try:
-        download_voice(voice_name, voice_dir)
-        return
-    except UnicodeEncodeError:
-        safe_voice_name = quote(voice_name, safe="")
-        logger.warning(
-            "Voice name %s contains non-ASCII characters; retrying with URL-encoded name %s.",
-            voice_name,
-            safe_voice_name,
-        )
-        download_voice(safe_voice_name, voice_dir)
-
-
 def voice_model(lang: str, model_dir: str,local_files_only:bool):
 
     logger=logging.getLogger("DAL")
+    lang = lang.replace("-", "_")
     voice = None
     voice_dir: Path = Path(model_dir) / "piper-voices"
     voice_dir.mkdir(exist_ok=True)
     voice_name = pick_voice(lang, voice_dir.glob("*.onnx"))
-    #logger.info("Voices installed: %s", list(voice_dir.glob("*.onnx")))
+    # logger.info("Voices installed: %s", list(voice_dir.glob("*.onnx")))
     if not voice_name:
         logger.info("No text to speech voices found locally for language %s", lang)
         if not local_files_only:
@@ -53,8 +38,7 @@ def voice_model(lang: str, model_dir: str,local_files_only:bool):
                 voice_name = f"{voice_name}.onnx"
     if voice_name:
         logger.info("Loading synthesis model for voice: %s", voice_name)
-        voice = PiperVoice.load(voice_dir / voice_name)
-
+        voice = PiperVoice.load(voice_dir / voice_name)   
     if voice:
         logger.info("Loaded synthesis model")
     else:

@@ -88,7 +88,7 @@ describe("Tabs.vue", () => {
 
         const recognition = {
             is_partial: false,
-            lang: "pt",
+            dialect: "pt-PT",
             words: PRESET_WORDS.map((word, idx) => ({
                 word, sent: Math.trunc(idx/5), start: idx, end: idx + 0.5, idx,
             })),
@@ -120,8 +120,11 @@ describe("Tabs.vue", () => {
         expect(startRequest[1].method).toBe("POST");
         expect(startRequest[1].body.get("serverfile")).toBe("preset.mp3");
         expect(startRequest[1].body.get("audio")).toBeNull();
+        expect(startRequest[1].body.get("dialect")).toBe("");
+        expect(startRequest[1].body.get("lang")).toBeNull();
 
         await progress.emit("READY COMPLETE");
+        expect(container.querySelector("#dialectselect").value).toBe("pt-PT");
 
         expect(fetchMock).toHaveBeenCalledWith(
             expect.stringMatching(/get_recog/),
@@ -148,5 +151,9 @@ describe("Tabs.vue", () => {
         expect(screen.getByRole("button", { name: "Clear Selection" }))
             .toHaveAttribute("title", "Clear Selection");
         expect(screen.getByRole("button", { name: "Recognize" })).toBeInTheDocument();
+
+        recognition.dialect = "unknown";
+        await progress.emit("READY COMPLETE");
+        expect(container.querySelector("#dialectselect").value).toBe("");
     });
 });

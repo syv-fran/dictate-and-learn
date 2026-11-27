@@ -1,12 +1,11 @@
 <script setup>
 import { ref, nextTick} from 'vue'
-import { findIconDefinition } from '@fortawesome/fontawesome-svg-core';
 
 //can change these, eg 'http://192.168.5.111:5000';
 const APIHOST= import.meta.env.VITE_APP_HOSTNAME || 'http://localhost:5000';
 const PRESETFILE = "preset.mp3" 
 
-const PHONWIDTH = 60 // multiplier for column widths (rem-per-second) - smallest column 1/50th second.
+const PHONWIDTH = 60 // multiplier for column widths in rems-per-second: - smallest column produced is 1/50th second.
 const mainRecorder = ref({ 
   isAudioAvail: false, // convenience booleans for UI
   isRecordingNow: false, 
@@ -36,6 +35,7 @@ const tips = ref ([]);
 const pho = ref({ active: -1, nButtons: 0, info: "", text: "", list: [], playerID: "phoID.AudioPlayer" })
 const corr = ref({ active: -1, nButtons: 0, info: "", text: "", list: [], playerID: "corrID.AudioPlayer" })
 const raw = ref({ active: -1, nButtons: 0, info: "", text: "", list: [], playerID: "rawID.AudioPlayer" })
+const panelMinimized = ref({ best: false, corr: false, raw: false });
 const prefix = ref(''); // current sentence prefix+suff, calculated here with corrections, for use with rerecord.
 const suffix = ref(''); // could move into currentSeg structure, though don't need to update until analyze/rerecord.
 const onlyPartialWords = ref(false);
@@ -51,12 +51,9 @@ const RecAudioPlayer = ref(null); // ditto
 const segAudioPlayer = ref(null); // ditto
 const ReRecAudioPlayer = ref(null); // ditto
 
-
 let currentSent = -1;
 let infoDictionary = null;
-let _langReturned = null;
 let progressSource = null;
-
 
 function playAudioInside(event) {
   try {
@@ -199,10 +196,10 @@ function AwaitLogInit() {
         resolve();
       }
       if (event.data.includes("READY") || event.data.includes("PARTIAL")) {
-        try {
+        try { 
           const resp = await fetch(`${APIHOST}/get_recog`);
-          if (!resp.ok) {throw new Error(`Recognition failure: ${resp.status} ${resp.statusText}`);}
           const result = await resp.json();
+          if (!resp.ok) { throw new Error(`Recognition failure: ${resp.status} ${result.message}`); }
           onlyPartialWords.value = result.is_partial;
           if (event.data.includes("COMPLETE")) {
             isRecognizing.value=false;
@@ -233,7 +230,7 @@ async function doRecog() {
     }
     isRecognizing.value = true;
     const formData = new FormData();
-    formData.append("lang", document.getElementById('langselect').value);
+    formData.append("dialect", document.getElementById('dialectselect').value);
     formData.append("model", document.getElementById('modelselect').value);
     if (mainRecorder.value.blob == null) {
       formData.append("serverfile", PRESETFILE);
@@ -297,7 +294,13 @@ function makeWordList(result) {
   initDynamicClip(segAudioPlayer.value); //TODO: investigate init methods, remove this call.
   updateSeg();
   currentSeg.value.audio = segAudioPlayer.value;
-  _langReturned = result.lang;
+  if (result.dialect !== undefined) {
+    const dialectSelect = document.getElementById('dialectselect');
+    const returnedDialect = typeof result.dialect === 'string' ? result.dialect : '';
+    const isKnownDialect = Array.from(dialectSelect.options)
+      .some(option => option.value === returnedDialect);
+    dialectSelect.value = isKnownDialect ? returnedDialect : '';
+  }
 }
 
 function toggleAndUpdateSeg(word) {
@@ -423,7 +426,7 @@ function mapBricks(letter, i) {
   const l = [];
   let n = 0
   for (n = 5; n > 0; --n) {
-    if (letter[1] > n) {
+    if (letter[1] >= n) {
       l.push("brickfill");
     }
     else {
@@ -433,8 +436,9 @@ function mapBricks(letter, i) {
   return {
     text: letter[0],
     id: `${letter[0]}-${i}`,
+    score: letter[2],
     bricks: l,
-    width: letter[2],
+    width: letter[3],
   };
 }
 
@@ -456,10 +460,10 @@ async function callAnalyze(text, l) {
     url.searchParams.set('beam', 'true');
   }
   const r = await fetch(url);
-  if (!r.ok) {
-    throw new Error(`problem loading analysis: ${r.status} ${r.statusText}`);
-  } 
   const data = await r.json(); // currently receive a dict: list=,phones=..
+  if (!r.ok) {
+    throw new Error(`problem loading analysis: ${r.status} ${data.message}`);
+  } 
   l.value.list = data.list.map(mapBricks);
   l.value.active = -1;
   linkSynthAudio(data.phones, l.value.playerID);
@@ -493,12 +497,18 @@ async function getLetters() {
        
     if (!infoDictionary) {
       const response = await fetch(`${APIHOST}/phoneme_info`)
-      if (!response.ok) {
-        throw new Error(`problem loading phoneme info: ${response.status} ${response.statusText}`);
-      }
+
       infoDictionary = await response.json();   
+      if (!response.ok) {
+        throw new Error(`problem loading phoneme info: ${response.status} ${infoDictionary.message}`);
+      }
     }
-    const content= {best:data.list, corr: data2.list, raw: data3.list};
+    const content= {
+      best: data.list,
+      corr: data2.list,
+      raw: data3.list,
+      dialect: document.getElementById('dialectselect').value,
+    };
     const r = await fetch( `${APIHOST}/tips`, {
       method:'POST', 
       headers: {
@@ -506,8 +516,8 @@ async function getLetters() {
       },
       body: JSON.stringify(content)
     });
-    if (!r.ok) {throw new Error ("no tips available.");}
     tips.value= await r.json(); 
+    if (!r.ok) { throw new Error("no tips available:"+tips.value.message); }
   }
   catch (error) {
     addMessage(error.message+" during analysis");
@@ -535,10 +545,10 @@ async function callRetry() {
     method: 'POST',
     body: formData
   });
-  if (!r.ok) {
-    throw new Error("analysis returned " + r.status);
-  }
   const data = await r.json(); // currently receive a dict: text=,start=,
+  if (!r.ok) {
+    throw new Error("analysis returned " + r.status + data.messsage);
+  }
   //probably don't want to update seg text? Confusion with analyze in UI?
   //currentSeg.value.text=data.text; 
   currentSeg.value.start = data.start;
@@ -569,7 +579,9 @@ async function getRetry() {
 
 function linkDictionary(ph, index, struct, idPrefix) {
   let i;
+
   let e = document.getElementById(idPrefix + ".Dict");
+  if (!infoDictionary) { struct.info = "No info available"; return struct; }
   e.href = infoDictionary[ph][0];
   const array = infoDictionary[ph][1].split(' ');
   for (i = 0; i < array.length && i < 3; i += 1) {
@@ -584,20 +596,25 @@ function linkDictionary(ph, index, struct, idPrefix) {
   return struct;
 }
 
+function selectTip(tip) {
+  pho.value.active = tip[2]
+  corr.value.active = tip[3];
+}
+
 </script>
 <template>
   <div class="bg-white rounded-3 border border-2 border-slate-200 shadow-sm ">
-    <div class="container text-center justify-content-center">
+    <div class="container-fluid px-1 text-center justify-content-center">
       <h2 class="text-center">
         Record Audio 
       </h2>
-      <div class="row pb-1 justify-content-center">
+      <div class="row pb-1 mx-0 justify-content-center">
         <div class="col-auto">
-          <label for="langselect">Language:</label>
+          <label for="dialectselect">Language:</label>
         </div>
         <div class="col-auto">
           <select
-            id="langselect"
+            id="dialectselect"
             class="form-select-sm"
           >
             <option
@@ -606,11 +623,20 @@ function linkDictionary(ph, index, struct, idPrefix) {
             >
               Automatic
             </option>
+            <option value="pt-PT">
+              Portuguese (European)
+            </option>
             <option value="pt">
-              Portuguese
+              Portuguese (Uncalibrated)
+            </option>
+            <option value="en-GB">
+              English (Great Britain)
+            </option>
+            <option value="en-US">
+              English (US)
             </option>
             <option value="en">
-              English
+              English (Uncalibrated)
             </option>
           </select>
         </div>
@@ -782,17 +808,55 @@ function linkDictionary(ph, index, struct, idPrefix) {
     </div>
   </div>
   <!---- LETTERS LIST PANEL ---->
+  <!--- TIPS -->
+  <table
+    v-if="tips.length"
+    class="table table-sm table-borderless w-auto tip-table"
+  >
+    <thead>
+      <tr>
+        <th scope="col">Tip</th>
+        <th scope="col" class="text-end">Confidence</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr
+        v-for="(tip, index) in tips"
+        :key="`tip-${index}`"
+      >
+        <td>
+          <span
+            class="tip-text"
+            role="button"
+            tabindex="0"
+            @mouseenter="selectTip(tip)"
+            @click="selectTip(tip)"
+            @keydown.enter.prevent="selectTip(tip)"
+            @keydown.space.prevent="selectTip(tip)"
+          >
+            <font-awesome-icon
+              icon="triangle-exclamation"
+              :class="tip[1] >= 0.5 ? 'tip-caution-high' : 'tip-caution-low'"
+              aria-hidden="true"
+            />
+            <span>{{ tip[0] }}</span>
+          </span>
+        </td>
+        <td class="text-end">{{ Number(tip[1].toFixed(2)) }}</td>
+      </tr>
+    </tbody>
+  </table>
   <!--BEST GUESS-->
   <div
     v-show="pho.list.length > 0"
-    class="bg-white rounded-3 border border-2 border-slate-200 shadow-sm"
+    class="bg-white rounded-3 border border-2 border-slate-200 shadow-sm position-relative"
     @click="pho.active = -1"
   >
-    <div class="container d-flex justify-content-between align-items-top">
-      <h5>Best Guess</h5>
-      <span> {{ pho.text }}</span> <!--TODO: <span> Distance /Confidence</span> -->
+    <div class="container analysis-panel-header">
+      <h5 class="mb-0">Best Guess</h5>
+      <span class="analysis-panel-text">{{ pho.text }}</span>
       <button
-        class="btn btn-secondary"
+        class="btn btn-secondary analysis-panel-synth"
         title="Computer Pronouncing Its Best Guess"
         aria-label="Play Synth of Best Guess"
         @click.stop="playAudioInside"
@@ -800,7 +864,16 @@ function linkDictionary(ph, index, struct, idPrefix) {
         <font-awesome-icon icon="circle-play" /> <audio id="phoID.AudioPlayer"></audio> Synth
       </button>
     </div>
-    <div class="container phon-row">
+    <button
+      type="button"
+      class="analysis-panel-minimize btn btn-sm btn-link text-secondary"
+      :aria-label="panelMinimized.best ? 'Expand Best Guess' : 'Minimize Best Guess'"
+      :title="panelMinimized.best ? 'Expand Best Guess' : 'Minimize Best Guess'"
+      @click.stop="panelMinimized.best = !panelMinimized.best"
+    >
+      <font-awesome-icon :icon="panelMinimized.best ? 'plus' : 'minus'" />
+    </button>
+    <div v-show="!panelMinimized.best" class="container phon-row">
       <div
         v-for="(l, index) in pho.list"
         :key="`ph-${index}`"
@@ -819,6 +892,7 @@ function linkDictionary(ph, index, struct, idPrefix) {
           :key="`ph-${index}-${index2}`"
           class="row"
           :class="brick"
+          :title="l.score"
         >
         </div>
         <div :class="index == pho.active ? 'myphoneme-active' : l.text == '' ? 'myphoneme-blank' : 'myphoneme'">
@@ -827,7 +901,7 @@ function linkDictionary(ph, index, struct, idPrefix) {
       </div> 
     </div>
     <div
-      v-show="pho.active >= 0"
+      v-show="!panelMinimized.best && pho.active >= 0"
       @click.stop=""
     >
       <div class="container d-flex flex-nowrap justify-content-between align-items-center">
@@ -867,17 +941,18 @@ function linkDictionary(ph, index, struct, idPrefix) {
         </div>
       </div>
     </div>
-    <hr />
+    <hr v-show="!panelMinimized.best" />
     <!--CORRECT ANSWER-->
     <div
       v-show="corr.list.length > 0"
+      class="position-relative"
       @click="corr.active = -1"
     >
-      <div class="container d-flex justify-content-between align-items-top">
-        <h5>Correct Answer</h5>
-        <span>{{ corr.text }}</span>
+      <div class="container analysis-panel-header">
+        <h5 class="mb-0">Correct Answer</h5>
+        <span class="analysis-panel-text">{{ corr.text }}</span>
         <button
-          class="btn btn-secondary"
+          class="btn btn-secondary analysis-panel-synth"
           title="Computer Pronouncing Correct Text"
           aria-label="Play Synth of Correct"
           @click.stop="playAudioInside"
@@ -885,7 +960,16 @@ function linkDictionary(ph, index, struct, idPrefix) {
           <font-awesome-icon icon="circle-play" /> <audio id="corrID.AudioPlayer"> </audio>Synth
         </button>
       </div>
-      <div class="container phon-row">
+      <button
+        type="button"
+        class="analysis-panel-minimize btn btn-sm btn-link text-secondary"
+        :aria-label="panelMinimized.corr ? 'Expand Correct Answer' : 'Minimize Correct Answer'"
+        :title="panelMinimized.corr ? 'Expand Correct Answer' : 'Minimize Correct Answer'"
+        @click.stop="panelMinimized.corr = !panelMinimized.corr"
+      >
+        <font-awesome-icon :icon="panelMinimized.corr ? 'plus' : 'minus'" />
+      </button>
+      <div v-show="!panelMinimized.corr" class="container phon-row">
         <div
           v-for="(l, index) in corr.list"
           :key="`cor-${index}`" 
@@ -904,6 +988,7 @@ function linkDictionary(ph, index, struct, idPrefix) {
             :key="`cor-${index}-${index2}`"
             class="row"
             :class="brick"
+            :title="l.score"
           >
           </div>
           <div :class="index == corr.active ? 'myphoneme-active' : l.text == '' ? 'myphoneme-blank' : 'myphoneme'">
@@ -912,7 +997,7 @@ function linkDictionary(ph, index, struct, idPrefix) {
         </div>
       </div>
       <div
-        v-show="corr.active >= 0"
+        v-show="!panelMinimized.corr && corr.active >= 0"
         @click.stop=""
       >
         <div class="container d-flex flex-nowrap justify-content-between align-items-center">
@@ -953,17 +1038,19 @@ function linkDictionary(ph, index, struct, idPrefix) {
         </div>
       </div>
     </div>
-    <hr />
+    <hr v-show="!panelMinimized.corr" />
     <!--RAW ANSWER-->
     <div
       v-show="raw.list.length > 0"
+      class="position-relative"
       @click="raw.active = -1"
     >
-      <div class="container d-flex justify-content-between align-items-top">
-        <h5>Raw Answer</h5> <span>{{ raw.text }}</span>
+      <div class="container analysis-panel-header">
+        <h5 class="mb-0">Raw Answer</h5>
+        <span class="analysis-panel-text">{{ raw.text }}</span>
         <button
           id="rawSynth"
-          class="btn btn-secondary"
+          class="btn btn-secondary analysis-panel-synth"
           title="Computer Pronouncing What It Heard"
           aria-label="Play Raw"
           @click="playAudioInside"
@@ -971,7 +1058,16 @@ function linkDictionary(ph, index, struct, idPrefix) {
           <font-awesome-icon icon="circle-play" /> <audio id="rawID.AudioPlayer"> </audio>Synth
         </button>
       </div>
-      <div class="container phon-row">
+      <button
+        type="button"
+        class="analysis-panel-minimize btn btn-sm btn-link text-secondary"
+        :aria-label="panelMinimized.raw ? 'Expand Raw Answer' : 'Minimize Raw Answer'"
+        :title="panelMinimized.raw ? 'Expand Raw Answer' : 'Minimize Raw Answer'"
+        @click.stop="panelMinimized.raw = !panelMinimized.raw"
+      >
+        <font-awesome-icon :icon="panelMinimized.raw ? 'plus' : 'minus'" />
+      </button>
+      <div v-show="!panelMinimized.raw" class="container phon-row">
         <div
           v-for="(l, index) in raw.list"
           :key="`raw-${index}`"
@@ -990,6 +1086,7 @@ function linkDictionary(ph, index, struct, idPrefix) {
             :key="`raw-${index}-${index2}`"
             class="row"
             :class="brick"
+            :title="l.score"
           >
           </div>
           <div :class="index == raw.active ? 'myphoneme-active' : l.text == '' ? 'myphoneme-blank' : 'myphoneme'">
@@ -999,7 +1096,7 @@ function linkDictionary(ph, index, struct, idPrefix) {
         </div>
       </div>
       <div
-        v-show="raw.active >= 0"
+        v-show="!panelMinimized.raw && raw.active >= 0"
         @click.stop=""
       >
         <div class="container d-flex flex-nowrap justify-content-between align-items-center">
@@ -1039,13 +1136,6 @@ function linkDictionary(ph, index, struct, idPrefix) {
           </div>
         </div>
       </div>
-    </div>
-    <!--- TIPS -->
-    <div
-      v-for="(tip, index) in tips"
-      :key="`tip-${index}`"
-    >
-      {{ tip }}
     </div>
   </div>
  
@@ -1284,6 +1374,60 @@ body {
   overflow:hidden;
 }
 
+.analysis-panel-header {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.analysis-panel-text {
+  min-width: 0;
+  text-align: center;
+}
+
+.analysis-panel-synth {
+  justify-self: end;
+  margin-right: 2.75rem;
+}
+
+.analysis-panel-minimize {
+  position: absolute;
+  top: 0.1rem;
+  right: 0.2rem;
+  padding: 0.1rem 0.25rem;
+  font-size: 0.75rem;
+  line-height: 1;
+  z-index: 1;
+}
+
+.tip-table {
+  margin-bottom: 0.25rem;
+}
+
+.tip-table > :not(caption) > * > * {
+  padding-top: 0.1rem;
+  padding-bottom: 0.1rem;
+}
+
+.tip-text {
+  cursor: pointer;
+  line-height: 1.2;
+  user-select: text;
+}
+
+.tip-text svg {
+  margin-right: 0.25rem;
+  font-size: 0.75rem;
+}
+
+.tip-caution-high {
+  color: #dc3545;
+}
+
+.tip-caution-low {
+  color: #d97706;
+}
+
 .phon-row {
     display: flex;
       flex-wrap: wrap;
@@ -1334,7 +1478,7 @@ body {
 
 .hover-light:hover {
   background-color: #f8fafc !important;
-}
+} 
 
 .focus-outline:focus {
   outline: none;

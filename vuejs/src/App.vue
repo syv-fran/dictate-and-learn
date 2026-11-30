@@ -32,9 +32,10 @@ const currentSeg = ref({ text: "", start: 0, end: 0, audio: null, more: false, i
 const correctText = ref("");
 const tips = ref ([]);
 
-const pho = ref({ active: -1, nButtons: 0, info: "", text: "", list: [], playerID: "phoID.AudioPlayer" })
-const corr = ref({ active: -1, nButtons: 0, info: "", text: "", list: [], playerID: "corrID.AudioPlayer" })
-const raw = ref({ active: -1, nButtons: 0, info: "", text: "", list: [], playerID: "rawID.AudioPlayer" })
+const pho = ref({ active: -1, nButtons: 0, info: "", text: "", list: [], idPrefix: "phoID" })
+const corr = ref({ active: -1, nButtons: 0, info: "", text: "", list: [], idPrefix: "corrID" })
+const raw = ref({ active: -1, nButtons: 0, info: "", text: "", list: [], idPrefix: "rawID" })
+const phonemePanels = [ pho, corr, raw ];
 const panelMinimized = ref({ best: false, corr: false, raw: false });
 const prefix = ref(''); // current sentence prefix+suff, calculated here with corrections, for use with rerecord.
 const suffix = ref(''); // could move into currentSeg structure, though don't need to update until analyze/rerecord.
@@ -466,7 +467,7 @@ async function callAnalyze(text, l) {
   } 
   l.value.list = data.list.map(mapBricks);
   l.value.active = -1;
-  linkSynthAudio(data.phones, l.value.playerID);
+  linkSynthAudio(data.phones, `${l.value.idPrefix}.AudioPlayer`);
   return data;
 }
 
@@ -488,7 +489,8 @@ async function getLetters() {
       data2 = await callAnalyze(correctText.value, corr)
     }
     else { 
-      corr.value.list = data2 = []
+      corr.value.list = [];
+      data2 = { list: [] };
     }
     corr.value.text = correctText.value;
 
@@ -577,11 +579,17 @@ async function getRetry() {
   }
 }
 
-function linkDictionary(ph, index, struct, idPrefix) {
+function linkDictionary(ph, index, struct) {
   let i;
 
+  const idPrefix = struct.idPrefix;
   let e = document.getElementById(idPrefix + ".Dict");
-  if (!infoDictionary) { struct.info = "No info available"; return struct; }
+  if (!infoDictionary || !infoDictionary[ph]) {
+    struct.active = index;
+    struct.nButtons = 0;
+    struct.info = "No info available";
+    return struct;
+  }
   e.href = infoDictionary[ph][0];
   const array = infoDictionary[ph][1].split(' ');
   for (i = 0; i < array.length && i < 3; i += 1) {
@@ -596,9 +604,38 @@ function linkDictionary(ph, index, struct, idPrefix) {
   return struct;
 }
 
+function highlightTip(tip) {
+  updateTipPanels(tip);
+}
+
 function selectTip(tip) {
-  pho.value.active = tip[2]
-  corr.value.active = tip[3];
+  updateTipPanels(tip, true);
+}
+
+function updateTipPanels(tip, lookup = false) {
+  phonemePanels.forEach((panel, panelIndex) => {
+    const state = panel.value;
+    const index = tip[panelIndex + 2] ?? -1;
+    if (index < 0) {
+      state.active = -1;
+      return;
+    }
+    if (!lookup) {
+      state.active = index;
+      return;
+    }
+    const phoneme = state.list[index];
+    if (phoneme) {
+      linkDictionary(phoneme.text, index, state);
+    }
+  });
+}
+
+function isTipSelected(tip) { // does each panel have that phoneme selected. only true for useful tips ie ones with phonemes
+  return phonemePanels.some((_, index) => tip[index + 2] >= 0) &&
+    phonemePanels.every(
+      (panel, index) => (tip[index + 2] ?? -1) === panel.value.active,
+    );
 }
 
 </script>
@@ -829,10 +866,12 @@ function selectTip(tip) {
             class="tip-text"
             role="button"
             tabindex="0"
-            @mouseenter="selectTip(tip)"
-            @click="selectTip(tip)"
-            @keydown.enter.prevent="selectTip(tip)"
-            @keydown.space.prevent="selectTip(tip)"
+            :aria-label="'Look up phonemes for tip: ' + tip[0]"
+            :aria-pressed="isTipSelected(tip)"
+            @mouseenter="highlightTip(tip)"
+            @click.stop="selectTip(tip)"
+            @keydown.enter.stop.prevent="selectTip(tip)"
+            @keydown.space.stop.prevent="selectTip(tip)"
           >
             <font-awesome-icon
               icon="triangle-exclamation"
@@ -883,9 +922,9 @@ function selectTip(tip) {
         tabindex="0"
         :aria-label="'Look up phoneme ' + (l.text || 'silence')"
         :aria-pressed="index === pho.active"
-        @click.stop="pho = linkDictionary(l.text, index, pho, 'phoID')"
-        @keydown.enter.stop.prevent="pho = linkDictionary(l.text, index, pho, 'phoID')"
-        @keydown.space.stop.prevent="pho = linkDictionary(l.text, index, pho, 'phoID')"
+        @click.stop="linkDictionary(l.text, index, pho)"
+        @keydown.enter.stop.prevent="linkDictionary(l.text, index, pho)"
+        @keydown.space.stop.prevent="linkDictionary(l.text, index, pho)"
       >
         <div
           v-for="(brick, index2) in l.bricks"
@@ -979,9 +1018,9 @@ function selectTip(tip) {
           tabindex="0"
           :aria-label="'Look up phoneme ' + (l.text || 'silence')"
           :aria-pressed="index === corr.active"
-          @click.stop="corr = linkDictionary(l.text, index, corr, 'corrID')"
-          @keydown.enter.stop.prevent="corr = linkDictionary(l.text, index, corr, 'corrID')"
-          @keydown.space.stop.prevent="corr = linkDictionary(l.text, index, corr, 'corrID')"
+          @click.stop="linkDictionary(l.text, index, corr)"
+          @keydown.enter.stop.prevent="linkDictionary(l.text, index, corr)"
+          @keydown.space.stop.prevent="linkDictionary(l.text, index, corr)"
         >
           <div
             v-for="(brick, index2) in l.bricks"
@@ -1077,9 +1116,9 @@ function selectTip(tip) {
           tabindex="0"
           :aria-label="'Look up phoneme ' + (l.text || 'silence')"
           :aria-pressed="index === raw.active"
-          @click.stop="linkDictionary(l.text, index, raw, 'rawID')"
-          @keydown.enter.stop.prevent="linkDictionary(l.text, index, raw, 'rawID')"
-          @keydown.space.stop.prevent="linkDictionary(l.text, index, raw, 'rawID')"
+          @click.stop="linkDictionary(l.text, index, raw)"
+          @keydown.enter.stop.prevent="linkDictionary(l.text, index, raw)"
+          @keydown.space.stop.prevent="linkDictionary(l.text, index, raw)"
         >
           <div
             v-for="(brick, index2) in l.bricks"

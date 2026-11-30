@@ -93,18 +93,47 @@ describe("Tabs.vue", () => {
                 word, sent: Math.trunc(idx/5), start: idx, end: idx + 0.5, idx,
             })),
         };
-        const fetchMock = vi.fn(async (url) => {
-            if (url.endsWith("/start_recog")) {
+        const NativeURL = globalThis.URL;
+        let analysisCount = 0;
+        const analysisPhonemes = ["a", "b", "a"];
+        const phonemeInfo = {
+            a: ["https://dictionary.test/a", "https://audio.test/a.mp3", "phoneme a"],
+            b: ["https://dictionary.test/b", "https://audio.test/b.mp3", "phoneme b"],
+        };
+        const fetchMock = vi.fn(async (input) => {
+            const url = new NativeURL(String(input));
+            if (url.pathname.endsWith("/start_recog")) {
                 return { ok: true, status: 202, statusText: "ACCEPTED" };
             }
-            if (url.endsWith("/get_recog")) {
+            if (url.pathname.endsWith("/get_recog")) {
                 return { ok: true, json: async () => recognition };
+            }
+            if (url.pathname.endsWith("/analyze")) {
+                const phoneme = analysisPhonemes[analysisCount++];
+                return {
+                    ok: true,
+                    json: async () => ({
+                        list: [[phoneme, 5, -0.5, 0.2]],
+                        phones: phoneme,
+                    }),
+                };
+            }
+            if (url.pathname.endsWith("/phoneme_info")) {
+                return { ok: true, json: async () => phonemeInfo };
+            }
+            if (url.pathname.endsWith("/tips")) {
+                return {
+                    ok: true,
+                    json: async () => [["Adjust this sound", 0.8, 0, 0, 0]],
+                };
             }
             throw new Error(`Unexpected request: ${url}`);
         });
 
         vi.stubGlobal("EventSource", FakeEventSource);
-        vi.stubGlobal("URL", { revokeObjectURL: vi.fn() });
+        const URLWithObjectURL = class extends NativeURL {};
+        URLWithObjectURL.revokeObjectURL = vi.fn();
+        vi.stubGlobal("URL", URLWithObjectURL);
         vi.stubGlobal("fetch", fetchMock);
 
         const { container } = render(App);
@@ -115,7 +144,9 @@ describe("Tabs.vue", () => {
 
         await screen.findByRole("button", { name: "Recognizing..." });
 
-        const startRequest = fetchMock.mock.calls.find(([url]) => url.endsWith("/start_recog"));
+        const startRequest = fetchMock.mock.calls.find(
+            ([url]) => String(url).endsWith("/start_recog"),
+        );
         expect(startRequest).toBeDefined();
         expect(startRequest[1].method).toBe("POST");
         expect(startRequest[1].body.get("serverfile")).toBe("preset.mp3");
@@ -151,6 +182,29 @@ describe("Tabs.vue", () => {
         expect(screen.getByRole("button", { name: "Clear Selection" }))
             .toHaveAttribute("title", "Clear Selection");
         expect(screen.getByRole("button", { name: "Recognize" })).toBeInTheDocument();
+
+        await fireEvent.update(
+            screen.getByRole("textbox", { name: /Correction for seres humanos/ }),
+            "corrected",
+        );
+        await fireEvent.click(screen.getByRole("button", { name: "Analyze" }));
+        const tipButton = await screen.findByRole("button", {
+            name: "Look up phonemes for tip: Adjust this sound",
+        });
+        expect(tipButton).toHaveAttribute("aria-pressed", "false");
+
+        await fireEvent.click(tipButton);
+        expect(tipButton).toHaveAttribute("aria-pressed", "true");
+        expect(container.querySelector("#phoID.Dict"))
+            .toHaveAttribute("href", phonemeInfo.a[0]);
+        expect(container.querySelector("#corrID.Dict"))
+            .toHaveAttribute("href", phonemeInfo.b[0]);
+        expect(container.querySelector("#rawID.Dict"))
+            .toHaveAttribute("href", phonemeInfo.a[0]);
+
+        await fireEvent.keyDown(tipButton, { key: "Enter" });
+        await fireEvent.keyDown(tipButton, { key: " " });
+        expect(tipButton).toHaveAttribute("aria-pressed", "true");
 
         recognition.dialect = "unknown";
         await progress.emit("READY COMPLETE");

@@ -35,7 +35,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 from whisperx.audio import SAMPLE_RATE
 
-from . import progresslog, speechfunc, tts, words
+from . import progresslog, scoring, speechfunc, tts, words
 
 
 @dataclass()
@@ -72,7 +72,7 @@ class RecogState:  # this is the state of the current recognition task, shared b
 class GlobalState:
     # - global locks for functions which aren't thread-safe
     # + anything constant, but loaded on demand.
-    calibrations: dict[str, words.Dialect_calibration] = field(default_factory=dict)
+    calibrations: dict[str, scoring.Dialect_calibration] = field(default_factory=dict)
     phonemes: dict = field(default_factory=dict)
     voice_lock: threading.Lock = field(default_factory=threading.Lock)
     phone_aligner: speechfunc.PhoneAligner | None = None
@@ -546,7 +546,7 @@ def letter_list():
         )
 
     if not global_state.calibrations:
-        global_state.calibrations = words.load_calibrations()
+        global_state.calibrations = scoring.load_calibrations()
     num_list = [
         words.to_basiclist(x, global_state.calibrations.get(dialect, None))
         for x in result
@@ -577,18 +577,19 @@ def get_tips():
     raw: list = words.unpack_phonlist(payload.get("raw", []))
     if not best or (not corr and not raw):
         abort(
-            400, description="JSON body must include 'best', and 1+ 'corr' and 'raw'."
+            400, description="JSON body must include 'best', and 1 of 'corr' + 'raw."
         )
+    if not corr:
+        return jsonify(scoring.other_problem("looks good to me. TODO"))
     if not global_state.phonemes:
         get_phoneme_info()
     if speechfunc.GOP and corr:
         if not global_state.calibrations:
-            global_state.calibrations = words.load_calibrations()
+            global_state.calibrations = scoring.load_calibrations()
         dialect = payload.get("dialect")
         calibration = global_state.calibrations.get(dialect, None)
-        tips = words.create_gop_tips(corr, best, calibration=calibration)
-    else:
-        tips = words.create_tips(corr, best, raw, global_state.phonemes)
+        tips = scoring.create_gop_tips(corr, best, raw, calibration=calibration)
+
     return jsonify(tips)
 
 

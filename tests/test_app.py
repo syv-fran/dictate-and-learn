@@ -7,7 +7,7 @@ import pytest
 from flask import Response
 
 from backend import app as app_module
-from backend import tts, words
+from backend import scoring, tts, words
 from backend.words import to_basiclist
 
 
@@ -53,32 +53,23 @@ best = [
 def create_tip_payload(dialect=None):
     with app_module.app.app_context():
         payload = {
-            "corr": list(map(to_basiclist, corr)),
-            "best": list(map(to_basiclist, best)),
-            "raw": list(map(to_basiclist, raw)),
+            "corr": [ to_basiclist(x,None) for x in corr ],
+            "best": [ to_basiclist(x,None) for x in best ],
+            "raw": [ to_basiclist(x,None) for x in raw ]
         }
     if dialect:
         payload["dialect"] = dialect
     return payload
 
-def test_no_gop_tips(client, caplog, monkeypatch):
-    monkeypatch.setattr(app_module.speechfunc, "GOP", False)
 
-    response = client.post("/tips", json=create_tip_payload())
-    assert response.status_code == 200
-    tips = response.get_json()
-    assert any("Adjust your speech from o to a" in tip for tip in tips)
-
-def test_gop_tips(client, monkeypatch):
-    monkeypatch.setattr(app_module.speechfunc, "GOP", True)
-
+def test_gop_tips(client):
     response = client.post("/tips", json=create_tip_payload())
     assert response.status_code == 200
     tips = response.get_json()
     tip = next(tip for tip in tips if "Adjust your speech from e to a" in tip[0])
-    assert len(tip) == 4
+    assert len(tip) == 5
     assert tip[1] == pytest.approx(0.6)
-    assert tip[2:] == [1, 1]
+    assert tip[2:] == [1, 1, 1]
 
     response2 = client.post("/tips", json=create_tip_payload("xy-ZZ"))
     assert response2.status_code == 200
@@ -92,54 +83,67 @@ def test_gop_tips(client, monkeypatch):
     assert any("Adjust your speech from e to a" in tip[0] for tip in tips3)
     assert tips3 != tips
 
+    global raw
+    raw=[]
+    response4 = client.post("/tips", json=create_tip_payload("pt-PT"))
+    assert response4.status_code == 200
+    tips4 = response4.get_json()
+    tip = next(tip for tip in tips4 if "Adjust your speech from e to a" in tip[0])
+    assert tip[4]==-1
 
-def test_analyze_sentence_ignores_padding_and_preserves_indices(app):
+
+def test_analyze_sentence_ignores_padding(app):
     pad = {"text": "", "start": 0.0, "end": 0.2, "score": -9999}
-    sound = {"text": "a", "start": 0.2, "end": 0.5, "score": -1.5}
-    other_sound = {"text": "s", "start": 0.0, "end": 0.2, "score": -0.5}
+    sound = {"text": "a", "start": 0.2, "end": 0.5, "score": -10.5}
+    other_sound = {"text": "s", "start": 0.0, "end": 0.2, "score": -10.5}
 
     with app.app_context():
-        matched = words.analyze_sentence(
+        matched = scoring.analyze_sentence(
             [pad, sound],
             [pad.copy(), sound.copy()],
+            optional_raw=None,
             calibration=None,
         )
-        insertion = words.analyze_sentence(
+        insertion = scoring.analyze_sentence(
             [pad, sound],
             [other_sound, sound.copy()],
+            optional_raw=None,
             calibration=None,
         )
-        deletion = words.analyze_sentence(
+        deletion = scoring.analyze_sentence(
             [other_sound, sound.copy()],
             [pad, sound.copy()],
+            optional_raw=None,
             calibration=None,
         )
 
     assert len(matched) == 1
-    assert matched[0].reason == "weak attempt at target sound"
+    assert matched[0].kind == "unclear"
     assert (matched[0].correct_idx, matched[0].best_idx) == (1, 1)
     assert [
         (problem.kind, problem.best_idx, problem.correct_idx) for problem in insertion
     ] == [("insertion", 0, None), ("unclear", 1, 1)]
-    assert insertion[1].reason == "weak attempt at target sound"
+
     assert [
         (problem.kind, problem.best_idx, problem.correct_idx) for problem in deletion
     ] == [("deletion", None, 0), ("unclear", 1, 1)]
-    assert deletion[1].reason == "weak attempt at target sound"
+
 
 
 def test_calibration_json_round_trip(tmp_path):
     calibration_file = tmp_path / "calibration.json"
-    calibration = words.Dialect_calibration(
-        p={"t": words.Phon_calibration(-0.1, [-4.0, -3.0, -2.0, -1.0])},
-        percent=[-9.0, -7.0, -6.0, -4.0],
-    )
-    words.save_calibrations(calibration_file, {"pt-PT": calibration})
-    calibrations = words.load_calibrations(calibration_file)
+    calibration = scoring.Dialect_calibration(
+        p={"t": scoring.Phon_calibration(-0.1, [-4.0, -3.0, -2.0, -1.0])},
+        default=scoring.Phon_calibration(-2,[-9.0, -7.0, -6.0, -4.0]),
+    ) 
+    scoring.save_calibrations(calibration_file, {"pt-PT": calibration})
+    calibrations = scoring.load_calibrations(calibration_file)
 
     loaded = calibrations["pt-PT"]
     assert loaded.get_mean("t") == -0.1
     assert loaded.get_percent("t") == [-4.0, -3.0, -2.0, -1.0]
+    assert loaded.get_mean("z") == -2
+    assert loaded.get_percent("tzx") == [-9.0, -7.0, -6.0, -4.0]
 
 @pytest.mark.parametrize(
     ("dialect", "language"),

@@ -70,7 +70,7 @@ describe("Tabs.vue", () => {
         expect(audioPlayer).toHaveAttribute("aria-label", "User Audio Recording");
     });
 
-    it("reaches Preset Ready with every preset word unselected and enabled", async () => {
+    it("gets Happy Path from preset as far as clicking on phoneme info", async () => {
         class FakeEventSource {
             static CLOSED = 2;
             static instances = [];
@@ -93,9 +93,13 @@ describe("Tabs.vue", () => {
                 word, sent: Math.trunc(idx/5), start: idx, end: idx + 0.5, idx,
             })),
         };
-        const NativeURL = globalThis.URL;
-        let analysisCount = 0;
-        const analysisPhonemes = ["a", "b", "a"];
+        const NativeURL = globalThis.URL; 
+        const analysisPhoneText = 'aba';
+        const analysisLetterList = [['a', 5, -0.5, 0.2], ['b', 5, -0.5, 0.2], ['a', 5, -0.8, 0.2]];
+        const tips = [ 
+            ['Adjust b sound', 0.8, 1, 1, 1],
+            ["Adjust a sound", 0.8, 2, 2, 2],
+        ];
         const phonemeInfo = {
             a: ["https://dictionary.test/a", "https://audio.test/a.mp3", "phoneme a"],
             b: ["https://dictionary.test/b", "https://audio.test/b.mp3", "phoneme b"],
@@ -109,12 +113,12 @@ describe("Tabs.vue", () => {
                 return { ok: true, json: async () => recognition };
             }
             if (url.pathname.endsWith("/analyze")) {
-                const phoneme = analysisPhonemes[analysisCount++];
+
                 return {
                     ok: true,
                     json: async () => ({
-                        list: [[phoneme, 5, -0.5, 0.2]],
-                        phones: phoneme,
+                        list: analysisLetterList,
+                        phones: analysisPhoneText
                     }),
                 };
             }
@@ -124,7 +128,7 @@ describe("Tabs.vue", () => {
             if (url.pathname.endsWith("/tips")) {
                 return {
                     ok: true,
-                    json: async () => [["Adjust this sound", 0.8, 0, 0, 0]],
+                    json: async () => tips
                 };
             }
             throw new Error(`Unexpected request: ${url}`);
@@ -189,22 +193,43 @@ describe("Tabs.vue", () => {
         );
         await fireEvent.click(screen.getByRole("button", { name: "Analyze" }));
         const tipButton = await screen.findByRole("button", {
-            name: "Look up phonemes for tip: Adjust this sound",
+            name: "Look up phonemes for tip: Adjust b sound",
         });
         expect(tipButton).toHaveAttribute("aria-pressed", "false");
 
         await fireEvent.click(tipButton);
         expect(tipButton).toHaveAttribute("aria-pressed", "true");
-        expect(container.querySelector("#phoID.Dict"))
-            .toHaveAttribute("href", phonemeInfo.a[0]);
-        expect(container.querySelector("#corrID.Dict"))
-            .toHaveAttribute("href", phonemeInfo.b[0]);
-        expect(container.querySelector("#rawID.Dict"))
-            .toHaveAttribute("href", phonemeInfo.a[0]);
+        const corrPanel = screen.getByRole("heading", { name: "Correct Answer" })
+            .closest(".position-relative");
+        const phoPanel = screen.getByRole("heading", { name: "Best Guess" })
+            .closest(".position-relative");
+        const corrItems = corrPanel.querySelectorAll(
+            '[role="button"][aria-label^="Look up phoneme "]',
+        );
+        const phoItems = phoPanel.querySelectorAll(
+            '[role="button"][aria-label^="Look up phoneme "]',
+        );
+        expect(corrItems).toHaveLength(3);
+        expect(corrItems[1].querySelector(".myphoneme-active")).toHaveTextContent("b");
+        expect(corrItems[1]).toHaveAttribute("aria-pressed", "true");
+        expect(phoItems[1].querySelector(".myphoneme-active")).toHaveTextContent("b");
+        expect(phoPanel).toHaveTextContent("Phoneme b: phoneme b");
 
         await fireEvent.keyDown(tipButton, { key: "Enter" });
         await fireEvent.keyDown(tipButton, { key: " " });
         expect(tipButton).toHaveAttribute("aria-pressed", "true");
+
+        const secondTipButton = await screen.findByRole("button", {
+            name: "Look up phonemes for tip: Adjust a sound",
+        });
+        await fireEvent.click(secondTipButton);
+        expect(secondTipButton).toHaveAttribute("aria-pressed", "true");
+        expect(tipButton).toHaveAttribute("aria-pressed", "false");
+        expect(corrItems[1]).toHaveAttribute("aria-pressed", "false");
+        expect(corrItems[2].querySelector(".myphoneme-active")).toHaveTextContent("a");
+        expect(corrItems[2]).toHaveAttribute("aria-pressed", "true");
+        expect(phoItems[2].querySelector(".myphoneme-active")).toHaveTextContent("a");
+        expect(phoPanel).toHaveTextContent("Phoneme a: phoneme a");
 
         recognition.dialect = "unknown";
         await progress.emit("READY COMPLETE");

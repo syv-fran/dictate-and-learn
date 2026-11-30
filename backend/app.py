@@ -580,16 +580,15 @@ def get_tips():
             400, description="JSON body must include 'best', and 1 of 'corr' + 'raw."
         )
     if not corr:
-        return jsonify(scoring.other_problem("looks good to me. TODO"))
+        return [('Looks OK to me',0,-1,-1,-1)]
     if not global_state.phonemes:
         get_phoneme_info()
-    if speechfunc.GOP and corr:
-        if not global_state.calibrations:
-            global_state.calibrations = scoring.load_calibrations()
-        dialect = payload.get("dialect")
-        calibration = global_state.calibrations.get(dialect, None)
-        tips = scoring.create_gop_tips(corr, best, raw, calibration=calibration)
+    if not global_state.calibrations:
+        global_state.calibrations = scoring.load_calibrations()
 
+    dialect = payload.get("dialect")
+    calibration = global_state.calibrations.get(dialect, None)
+    tips = scoring.create_gop_tips(corr, best, raw, calibration=calibration)
     return jsonify(tips)
 
 

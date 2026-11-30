@@ -88,14 +88,11 @@ function soundPause(recorder) {
 }
 
 function soundStop(recorder) {
-  //TODO: fix this! eslint says not defined ..
-  // if (recorder.mediaRecorder.stream) {
-  //   stream.getTracks().forEach(track => track.stop()); // just to kill browser icon
-  // }
   recorder.isRecordingPaused = false;
   recorder.isRecordingNow = false;
   recorder.isAudioAvail = true;
   recorder.mediaRecorder.stop();
+  recorder.mediaRecorder.stream.getTracks().forEach(track => track.stop());
 }
 
 async function soundRecord(recorder) {

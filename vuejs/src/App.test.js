@@ -38,10 +38,13 @@ class FakeMediaRecorder {
 }
 vi.stubGlobal('MediaRecorder', FakeMediaRecorder);
 
-const fakeMediaStream = new FakeMediaStream();
+let latestMediaStream;
 Object.defineProperty(navigator, 'mediaDevices', {
     value: {
-        getUserMedia: vi.fn().mockResolvedValue(fakeMediaStream),
+        getUserMedia: vi.fn().mockImplementation(() => {
+            latestMediaStream = new FakeMediaStream();
+            return Promise.resolve(latestMediaStream);
+        }),
     },
     configurable: true,
 })
@@ -178,8 +181,8 @@ describe("Tabs.vue", () => {
         expect(clearButton).toBeEnabled();
         expect(audioPlayer).toBeVisible();
         expect(audioPlayer).toHaveAttribute("aria-label", "User Audio Recording");
-        expect(fakeMediaStream.track.stop).toHaveBeenCalledOnce();
-        expect(fakeMediaStream.active).toBe(false);
+        expect(latestMediaStream.track.stop).toHaveBeenCalledOnce();
+        expect(latestMediaStream.active).toBe(false);
     });
 
     it("gets Happy Path from preset as far as clicking on phoneme info", async () => {

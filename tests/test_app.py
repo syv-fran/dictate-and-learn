@@ -7,8 +7,7 @@ import pytest
 from flask import Response
 
 from backend import app as app_module
-from backend import scoring, tts, words
-from backend.words import to_basiclist
+from backend import scoring, speechfunc, tts, words
 
 
 def wait_for_log(caplog, target_message, expecting_error=False, timeout=30.0):
@@ -37,6 +36,7 @@ def test_unknown_page(client):
     response = client.get("/abeoib")
     assert response.status_code == 404
 
+
 raw = [
     {"text": "s", "start": 0.0, "end": 0.2, "score": -0.22},
     {"text": "o", "start": 0.2, "end": 0.5, "score": -1.6},
@@ -50,12 +50,13 @@ best = [
     {"text": "e", "start": 0.2, "end": 0.5, "score": -0.92},
 ]
 
+
 def create_tip_payload(dialect=None):
     with app_module.app.app_context():
         payload = {
-            "corr": [ to_basiclist(x,None) for x in corr ],
-            "best": [ to_basiclist(x,None) for x in best ],
-            "raw": [ to_basiclist(x,None) for x in raw ]
+            "corr": [words.to_basiclist(x, None) for x in corr],
+            "best": [words.to_basiclist(x, None) for x in best],
+            "raw": [words.to_basiclist(x, None) for x in raw],
         }
     if dialect:
         payload["dialect"] = dialect
@@ -84,12 +85,12 @@ def test_gop_tips(client):
     assert tips3 != tips
 
     global raw
-    raw=[]
+    raw = []
     response4 = client.post("/tips", json=create_tip_payload("pt-PT"))
     assert response4.status_code == 200
     tips4 = response4.get_json()
     tip = next(tip for tip in tips4 if "Adjust your speech from e to a" in tip[0])
-    assert tip[4]==-1
+    assert tip[4] == -1
 
 
 def test_analyze_sentence_ignores_padding(app):
@@ -129,13 +130,12 @@ def test_analyze_sentence_ignores_padding(app):
     ] == [("deletion", None, 0), ("unclear", 1, 1)]
 
 
-
 def test_calibration_json_round_trip(tmp_path):
     calibration_file = tmp_path / "calibration.json"
     calibration = scoring.Dialect_calibration(
         p={"t": scoring.Phon_calibration(-0.1, [-4.0, -3.0, -2.0, -1.0])},
-        default=scoring.Phon_calibration(-2,[-9.0, -7.0, -6.0, -4.0]),
-    ) 
+        default=scoring.Phon_calibration(-2, [-9.0, -7.0, -6.0, -4.0]),
+    )
     scoring.save_calibrations(calibration_file, {"pt-PT": calibration})
     calibrations = scoring.load_calibrations(calibration_file)
 
@@ -145,12 +145,21 @@ def test_calibration_json_round_trip(tmp_path):
     assert loaded.get_mean("z") == -2
     assert loaded.get_percent("tzx") == [-9.0, -7.0, -6.0, -4.0]
 
+
 @pytest.mark.parametrize(
     ("dialect", "language"),
-    [("pt-PT", "pt"), ("pt", "pt"), ("en-GB", "en"), ("en-US", "en"), ("en", "en"), (None, "")],
+    [
+        ("pt-PT", "pt"),
+        ("pt", "pt"),
+        ("en-GB", "en"),
+        ("en-US", "en"),
+        ("en", "en"),
+        (None, ""),
+    ],
 )
 def test_whisper_language_uses_base_language(dialect, language):
     assert app_module.whisper_language_for_dialect(dialect) == language
+
 
 @pytest.mark.parametrize(
     ("dialect", "expected"),
@@ -168,12 +177,12 @@ def test_phonemize_uses_preferred_dialect(monkeypatch, dialect, expected):
     assert words.phonemize_words(["", "word", ""], dialect) == "x"
     assert calls["language"] == expected
 
+
 def test_piper_voice_uses_underscore_dialect(monkeypatch, tmp_path):
     selected = {}
 
     def fake_pick_voice(lang, _voice_list):
         selected["lang"] = lang
-       
 
     monkeypatch.setattr(tts, "pick_voice", fake_pick_voice)
 
@@ -205,7 +214,7 @@ def test_recognize_preset(client, caplog):
         wait_for_log(caplog, "READY COMPLETE")
         wait_for_log(caplog, "Loaded synthesis model")
 
-        w = wordlist[10]
+        w = wordlist[20]
         print(w)
         response = client.get(
             "/analyze",
@@ -275,19 +284,29 @@ def test_analysis_empty(client):
     assert json_data["list"] == [] and json_data["phones"] == ""
 
 
-def test_actual_audio(client, caplog):
+def test_actual_audio_with_retry(client, caplog, tmp_path):
     with caplog.at_level(logging.INFO, logger="app"):
+        import whisperx
+        from whisperx.audio import SAMPLE_RATE
+
+        def extract_audio(array,start_time, end_time):
+            start_sample = int(start_time * SAMPLE_RATE)
+            end_sample = int(end_time * SAMPLE_RATE)
+            samples = array[start_sample:end_sample]
+            assert samples.size   
+            return speechfunc.save_as_wav(samples,io.BytesIO())
+                  
         caplog.clear()
         response: Response = client.get("/static/preset.mp3")
         assert response.status_code == 200
-        audio = response.get_data()
-        assert len(audio)
-        print(len(audio))
+        preset_path = tmp_path / "preset.mp3"
+        preset_path.write_bytes(response.data)
+    
         response = client.post(
             "/start_recog",
             data={
                 "model": "tiny",
-                "audio": (io.BytesIO(audio), "myinput.mp3"),
+                "audio": (io.BytesIO(preset_path.read_bytes()), "myinput.mp3"),
             },
         )
         assert response.status_code == 202
@@ -296,7 +315,7 @@ def test_actual_audio(client, caplog):
         response = client.get("/get_recog")
         assert response.status_code == 200
         json_data = response.get_json()
-        assert json_data["dialect"] == 'pt'
+        assert json_data["dialect"] == "pt"
         wordlist = json_data["words"]
         ok = (
             json_data["is_partial"] == False
@@ -309,6 +328,57 @@ def test_actual_audio(client, caplog):
             pretty_json = json.dumps(json_data, indent=4)
             print(f"{pretty_json}")
             assert False, "Bad json conditions!"
+      
+        w = wordlist[20]  # Use a clear, single word for the retry input.
+        print(w)
+        response = client.get(
+            "/analyze",
+            query_string={
+                "start": w["start"],
+                "end": w["end"],
+                "sent": w["sent"],
+                "text": w["word"],
+            },
+        )
+        assert response.status_code == 200  # set up retry; analysis is tested elsewhere
+        
+        audio_array = whisperx.load_audio(str(preset_path))
+        assert audio_array.size
+        audio_word_snippet = extract_audio(audio_array,w["start"], w["end"])
+        response = client.post(
+            "/retry",
+            data={
+                "audio": (audio_word_snippet, "snippet.wav"),
+                "is_sentence": "false",
+                "orig_seg_start": w["start"],
+                "orig_seg_end": w["end"],
+                "sent": w["sent"],
+            },
+        )
+        assert response.status_code == 200
+        json_data = response.get_json()
+        t = json_data["text"]
+        assert len(t.split()) == 1
+
+        sentence_words = [word for word in wordlist if word["sent"] == w["sent"]]
+        sent_start = sentence_words[0]["start"]
+        sent_end = sentence_words[-1]["end"]
+        audio_sentence_snippet = extract_audio(audio_array,sent_start, sent_end)
+        response = client.post(
+            "/retry",
+            data={
+                "audio": (audio_sentence_snippet, "sentence.wav"),
+                "sent": w["sent"],
+                "is_sentence": "true",
+                "orig_seg_start": sent_start,
+                "orig_seg_end": sent_end,
+            },
+        )
+        assert response.status_code == 200
+        json_data = response.get_json()
+        sentence_text = json_data["text"]
+        print(sentence_text)
+        assert len(sentence_text) > 10
 
 
 def test_recognize_unknown_lang(client, caplog):
@@ -326,6 +396,5 @@ def test_recognize_unknown_model(client, caplog):
         assert response.status_code == 202
         wait_for_log(caplog, "Invalid model size", expecting_error=True)
 
-
-# to do later: voice synth test
-# to do later: testsuite for retry analysis
+# to do: test brief silences return empty and don't crash
+# to do later: voice synth test. incorporate into retry testing?

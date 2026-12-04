@@ -418,7 +418,8 @@ def retry_segment():
         audio_in_array = whisperx.load_audio(filename)
     except OSError as error:
         abort(500, description="IO error at retry:" + (error.strerror or ""))
-    if not state.sentence_idx or not state.words or not state.audio or not state.model:
+   
+    if not state.sentence_idx or not state.words or (state.audio is None) or not state.model:
         abort(500, description="Incomplete state to retry")
     if sent < 0 or sent > len(state.sentence_idx):
         abort(400, description="Invalid sentence number to retry")
@@ -438,7 +439,6 @@ def retry_segment():
         orig_seg_start,
         orig_seg_end,
         state.audio,
-        global_state.phone_aligner.frame_duration,
     )
     print(f" {size_received=} ", file=sys.stderr)
 
@@ -454,21 +454,24 @@ def retry_segment():
         audio,
         accel_device,
         return_char_alignments=False,
-    )
+    ) # we could do better, but does it matter if we're just going to reanalyze at phone level?
+    # consider aligning with prefix + target + suffix now we do GOP properly. It's a fair strategy as otherwise we get errors from less context. 
     _, result = words.make_words_list(whisper_result["segments"])
     if not result:
         # could: abort(404,description="No speech recognition result")
         return jsonify({"text": [], "start": 0, "end": size_received})
     if is_sentence and prefix and suffix:
+         # in this case, recognition must be good enough to identify our target segment.
         first, last = words.split_by_fuzzy_match(result, prefix, suffix)
     else:
         first = orig_seg_start - sent_start
         last = orig_seg_start - sent_start + size_received
-
+    logger.info(f" {result=} ")
     best_text, first, last = words.chop_text_from_words(
-        whisper_result["segments"], first, last
+        result, first, last
     )
 
+    # Now return offsets relative to the retry audio.
     return jsonify({"text": best_text, "start": first, "end": last})
 
 

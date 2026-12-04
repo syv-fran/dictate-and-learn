@@ -1,12 +1,14 @@
 import logging
+import wave
 from dataclasses import dataclass
 
-import numpy
+import numpy as np
 import torch
 import torch.nn.functional as F
 import torchaudio
 import transformers
 from torchaudio.models.decoder import ctc_decoder
+from whisperx.audio import SAMPLE_RATE
 
 GOP = True
 
@@ -260,24 +262,26 @@ def pad_start(t:list,start_offset:float):
 #if is_sentence is true, this is trivially the new segment provided.
 #if not, extract full sentence from big_audio, and splice the new segment into the middle.
 def construct_retry_audio(
-    seg: numpy.ndarray,
+    seg: np.ndarray,
     is_sentence: bool,
     sent_start: float,
     sent_end: float,
     seg_start: float,
     seg_end: float,
-    big_audio_in: numpy.ndarray,
-    unit_time,
-) -> tuple[numpy.ndarray, float]:
+    big_audio_in: np.ndarray,
+) -> tuple[np.ndarray, float]:
     if is_sentence:
         audio = seg
     else:
-        audio = (
-            big_audio_in[int(unit_time * sent_start) : int(unit_time * seg_start)]
-            + seg
-            + big_audio_in[int(unit_time * seg_end) : int(unit_time * sent_end)]
-        )
-    return audio, len(seg) * unit_time
+        logger=logging.getLogger("DAL")
+        logger.info(f"Chopping up audio of size {big_audio_in.size} starting at {sent_start*SAMPLE_RATE }")
+        audio = np.concatenate( (
+            big_audio_in[int(sent_start * SAMPLE_RATE) : int(seg_start * SAMPLE_RATE)], 
+            seg, 
+            big_audio_in[int(seg_end * SAMPLE_RATE) : int(sent_end * SAMPLE_RATE)] 
+            )) 
+    return audio, len(seg) / SAMPLE_RATE
+
 
 # calculate minimum size of audio sample needed for this model (used for padding)
 def get_receptive_field_samples(model) -> int:
@@ -298,7 +302,7 @@ def get_receptive_field_samples(model) -> int:
 # but extract between start and end time and convert to tensors.
 # run phone model over it. return audio tensors, and result tensors.
 
-def process_phone_audio(audio_in: numpy.ndarray, pa: PhoneAligner, start: float, end: float) -> tuple[torch.Tensor, torch.Tensor]: 
+def process_phone_audio(audio_in: np.ndarray, pa: PhoneAligner, start: float, end: float) -> tuple[torch.Tensor, torch.Tensor]: 
 
     minimum_samples = get_receptive_field_samples(pa.model)
     audio = torch.from_numpy(audio_in)
@@ -318,3 +322,16 @@ def process_phone_audio(audio_in: numpy.ndarray, pa: PhoneAligner, start: float,
         )  # dim=-1 is the vocabulary dimension. logits->logprobs normalize.
     return audio, logprobs
 
+def save_as_wav(samples:np.ndarray, wav_buffer):
+    """
+    Helper fn to save numpy array as .wav file for later inspection, 
+    or write to anonymous buffer eg testsuite: arg=save_as_wav(array, io.BytesIO())
+    """
+    pcm_samples = (samples * 32767).astype("<i2")
+    with wave.open( wav_buffer, "wb" ) as wav_file: 
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(SAMPLE_RATE)
+        wav_file.writeframes(pcm_samples.tobytes())
+        wav_buffer.seek(0)
+        return wav_buffer

@@ -1,4 +1,5 @@
 <script setup>
+import { onMounted } from "vue";
 import { useAudioPlayback } from "../composables/useAudioPlayback.js";
 
 const props = defineProps({
@@ -13,7 +14,10 @@ const props = defineProps({
   wordListToClipboard: { type: Function, required: true },
 });
 const emit = defineEmits(["analyze", "message", "update:correctText"]);
-const { playAudioInside } = useAudioPlayback(message => emit("message", message));
+const { initDynamicClip, playAudioInside } =
+  useAudioPlayback(message => emit("message", message));
+
+onMounted(() => initDynamicClip(props.currentSeg));
 </script>
 
 <template>

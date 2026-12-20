@@ -1,21 +1,16 @@
 import { ref } from "vue";
 
-export function useWordSelection({ onMessage }) {
+export function useWordSelection({ onMessage,setDynamicClip}) {
   const wordsList = ref([]);
-  const currentSeg = ref({ text: "", start: 0, end: 0, audio: null, more: false, isRetry: false });
+  const currentSeg = ref({ text: "", start: 0, end: 0, audio: null, more: false});
   const correctText = ref("");
   const isOnlyPartialWords = ref(false);
   const currentSent = ref(-1);
 
-  function initDynamicClip(audioData) {
-    if (currentSeg.value.audio != null) { return; }
-    audioData.addEventListener("timeupdate", () => {
-      if (audioData.currentTime >= currentSeg.value.end) {
-        audioData.pause();
-        audioData.currentTime = currentSeg.value.start;
-      }
-    });
-  }
+// Turn the API speech recognition result into a list of clickable words.
+// If there is an existing very similar wordlist, update that instead of making fresh.
+// This prevents loss of active true/false state when a partial recognition result is replaced
+// with a final one. So the user doesn't find their clicked words becoming unselected.
 
   function makeWordList(result) {
     if (wordsList.value.length === result.words.length &&
@@ -39,13 +34,7 @@ export function useWordSelection({ onMessage }) {
         correction: "",
       }));
     }
-
-    const segmentAudio = document.getElementById("segAudioPlayer");
-    const recordingAudio = document.getElementById("RecAudioPlayer");
-    segmentAudio.src = recordingAudio.src;
-    initDynamicClip(segmentAudio);
     updateSeg();
-    currentSeg.value.audio = segmentAudio;
   }
 
   function toggleAndUpdateSeg(word) {
@@ -53,6 +42,11 @@ export function useWordSelection({ onMessage }) {
     word.active = !word.active;
     updateSeg();
   }
+
+  // updateSeg: Calculate data structure for the currently active segment. If 
+  // multiple words are active, the segment should be the first span of
+  // contiguous word(s) in the same sentence. Output may include trailing spaces.
+  // 'more' is true when there are active words beyond the current segment.
 
   function updateSeg() {
     let done = false;
@@ -81,13 +75,12 @@ export function useWordSelection({ onMessage }) {
         }
       }
     }
-    if (isOnlyPartialWords.value) { currentSeg.value.text += " (not ready yet)"; }
-    const segmentAudio = document.getElementById("segAudioPlayer");
-    const recordingAudio = document.getElementById("RecAudioPlayer");
-    segmentAudio.src = recordingAudio.src;
-    segmentAudio.currentTime = currentSeg.value.start;
-    currentSeg.value.audio = segmentAudio;
-
+    if (isOnlyPartialWords.value && currentSeg.value.text !== "") {
+      currentSeg.value.text += " (not ready yet)";
+    }
+    // Update the 'play audio clip' button to take this current segment
+    // from the original recording (not a retry attempt)
+    setDynamicClip("RecAudioPlayer", currentSeg.value.start);
     if (currentSeg.value.text !== oldSeg) {
       correctText.value = "";
     }
@@ -98,7 +91,8 @@ export function useWordSelection({ onMessage }) {
       item.active = false;
       item.disabled = false;
     });
-    currentSeg.value.text = "";
+    correctText.value = "";
+    updateSeg();
   }
 
   function printable(word) {
@@ -108,14 +102,18 @@ export function useWordSelection({ onMessage }) {
     return word.text + " ";
   }
 
-  function wordListToClipboard() {
+  async function wordListToClipboard() {
     try {
       const text = wordsList.value.map(printable).join("");
-      navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(text);
     } catch (error) {
       onMessage("clipboard error:" + error.message);
     }
   }
+
+  // If the user has typed in a correction for a segment, disable
+  // the original words in the segment, and attach the correction to
+  // the first word in the segment.
 
   function correctWordsList() {
     if (correctText.value !== "") {
@@ -137,6 +135,10 @@ export function useWordSelection({ onMessage }) {
     correctText.value = "";
     updateSeg();
   }
+
+   // Calculate prefix and suffixes for the segment. This is needed as
+  // context for retry attempts etc, and optionally can be given to API
+  // to ensure consistency.
 
   function wordsAtEnd(end, sent) {
     let text = '';
@@ -163,6 +165,7 @@ export function useWordSelection({ onMessage }) {
     }
     return text;
   }
+ 
   function getCurrentSegContext() {
     return {
       prefix: wordsBeforeStart(currentSeg.value.start, currentSent.value),

@@ -455,7 +455,8 @@ def retry_segment():
         accel_device,
         return_char_alignments=False,
     ) # we could do better, but does it matter if we're just going to reanalyze at phone level?
-    # consider aligning with prefix + target + suffix now we do GOP properly. It's a fair strategy as otherwise we get errors from less context. 
+    # consider aligning with prefix + target + suffix now we do GOP properly.
+    # It's a fair strategy as otherwise we get errors from less context. 
     _, result = words.make_words_list(whisper_result["segments"])
     if not result:
         # could: abort(404,description="No speech recognition result")

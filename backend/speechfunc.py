@@ -1,4 +1,6 @@
+import io
 import logging
+import typing
 import wave
 from dataclasses import dataclass
 
@@ -187,6 +189,7 @@ def raw_recog_beam(
         tokens = hypothesis[0][0].tokens
         text = pa.tokenizer.decode(tokens)
         return phone_align(start_offset, text, pa, logprobs), text
+    
     # if we took this seriously by sentence, need to crop results and do beam_chars = crop_highlight_end(beam_chars, end, found_phones)
     # speedups available eg storing sentence emissions separately, tokens..
     # actual : recognise highlight_text, align highlight only.
@@ -322,9 +325,11 @@ def process_phone_audio(audio_in: np.ndarray, pa: PhoneAligner, start: float, en
         )  # dim=-1 is the vocabulary dimension. logits->logprobs normalize.
     return audio, logprobs
 
-def save_as_wav(samples:np.ndarray, wav_buffer):
+# yay for fun typing! boo for different abstraction making a seek conditional!
+
+def save_as_wav[T:typing.BinaryIO](samples:np.ndarray, wav_buffer:T)  -> T:
     """
-    Helper fn to save numpy array as .wav file for later inspection, 
+    Helper fn to save numpy array as .wav file for later investigation, 
     or write to anonymous buffer eg testsuite: arg=save_as_wav(array, io.BytesIO())
     """
     pcm_samples = (samples * 32767).astype("<i2")
@@ -333,5 +338,6 @@ def save_as_wav(samples:np.ndarray, wav_buffer):
         wav_file.setsampwidth(2)
         wav_file.setframerate(SAMPLE_RATE)
         wav_file.writeframes(pcm_samples.tobytes())
-        wav_buffer.seek(0)
-        return wav_buffer
+        if isinstance(wav_buffer,io.BytesIO):
+            wav_buffer.seek(0)
+    return wav_buffer

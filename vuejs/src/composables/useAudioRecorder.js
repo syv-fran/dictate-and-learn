@@ -22,6 +22,7 @@ export function useAudioRecorder(elementId, onMessage) {
     recorder.isRecordingNow = false;
     recorder.isAudioAvail = true;
     recorder.mediaRecorder.stop();
+    // to remove the Record button from the browser tab, must stop each track individually!
     recorder.mediaRecorder.stream.getTracks().forEach(track => track.stop());
   }
 
@@ -73,6 +74,9 @@ export function useAudioRecorder(elementId, onMessage) {
     const audio = document.getElementById(recorder.element);
     if (audio) {
       URL.revokeObjectURL(audio.src);
+      // the Play Clip button may have one of two sources (RecAudioPlayer vs ReRec) 
+      // Deactivate it if it's using the source we are wiping.
+
       const segmentAudio = document.getElementById("segAudioPlayer");
       if (segmentAudio?.src === audio.src) {
         segmentAudio.removeAttribute("src");
@@ -90,6 +94,8 @@ export function useAudioRecorder(elementId, onMessage) {
     recorder.blob = null;
     recorder.audioChunks = [];
   }
+
+  // Load a preset audio file into the recorder.
 
   function loadAudio(source) {
     const audio = document.getElementById(recorder.element);

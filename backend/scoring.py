@@ -23,7 +23,7 @@ class Phon_calibration:
     mean: float
     percent: list[float]
 
-
+ 
 @dataclasses.dataclass
 class Dialect_calibration:
     default: Phon_calibration
@@ -94,7 +94,7 @@ def get_feature_tip(
     c_seg = corr_seg[0]
     b_seg= best_seg[0]
     r_seg= raw_seg[0]
-    shared= b_seg.intersection(r_seg)
+    shared= b_seg.intersection(r_seg) # pyright: ignore[reportAttributeAccessIssue]
 
     if len(shared) < min_shared_features:
         return "" 

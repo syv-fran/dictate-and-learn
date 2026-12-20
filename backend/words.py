@@ -279,7 +279,7 @@ def split_by_fuzzy_match(
             target_end_idx = len(words) - 1  # perhaps user only spoke seg not sentence.
             logger = logging.getLogger("DAL")
             print(f"Match failed: {match}", file=sys.stderr)
-            logger.info("Could not match sentence")
+            logger.info("Could not find phrase in sentence. Returning entire recording.")
         end = words[target_end_idx]["end"]
         flask.current_app.logger.info(
             f"seg is between {target_start_idx} and {target_end_idx} in {words}"

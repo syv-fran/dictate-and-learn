@@ -17,11 +17,11 @@ function mapBricks(letter, index) {
 }
 
 function createReading(idPrefix) {
-  return { active: -1, nButtons: 0, info: "", text: "", list: [], idPrefix };
+  return { active: -1, nButtons: 0, info: "", text: "", title:"", list: [], idPrefix };
 }
 
 export function useAnalysis({ selection, onMessage }) {
-  const { currentSeg, currentSent, correctText, updateSeg, getCurrentSegContext } = selection;
+  const { currentSeg, currentSent, correctText, getCurrentSegContext } = selection;
   const tips = ref([]);
   const readings = reactive({
     best: createReading("bestID"),
@@ -42,7 +42,13 @@ export function useAnalysis({ selection, onMessage }) {
     audio.src = `${APIHOST}/robot?phones=${encodeURIComponent(phones)}`;
   }
 
-  async function callAnalyze(text, reading) {
+  // callAnalyze: asks API to analyse a timespan of audio submitted in earlier query.
+  // Expects to receive a 'reading' ie time series of phonemes and their scores.
+  // isRetry boolean indicates to the server whether to analyze the original recognition
+  // audio, or updated audio submitted via Retry. It should not be possible to call this
+  // fn without having provided audio earlier.
+
+  async function callAnalyze(text, reading, isRetry) {
     const url = new URL(`${APIHOST}/analyze`);
     url.searchParams.set("start", currentSeg.value.start);
     url.searchParams.set("end", currentSeg.value.end);
@@ -51,7 +57,7 @@ export function useAnalysis({ selection, onMessage }) {
       url.searchParams.set("prefix", context.value.prefix);
       url.searchParams.set("suffix", context.value.suffix);
     }
-    if (!currentSeg.value.isRetry) {
+    if (!isRetry) {
       url.searchParams.set("sent", currentSent.value);
     }
     url.searchParams.set("text", text);
@@ -65,33 +71,36 @@ export function useAnalysis({ selection, onMessage }) {
     }
     reading.list = data.list.map(mapBricks);
     reading.active = -1;
+    reading.api_result = data;
     linkSynthAudio(data.phones, `${reading.idPrefix}.AudioPlayer`);
-    return data;
   }
 
+// getLetters: for a given timespan over the audio recognised earlier, ask for up to three 
+// analysis readings, giving scores for different interpretations.
+// Collect these readings, and then send them back to ask for pronunciation tips.
+// each reading is displayed in a panel, and a phoneme dictionary is loaded if not present.
   async function getLetters() {
     try {
       isAnalyzing.value = true;
       context.value = getCurrentSegContext();
 
-      if (currentSeg.value.isRetry) {
-        currentSeg.value.isRetry = false;
-        updateSeg();
-      }
-
-      const bestResult = await callAnalyze(currentSeg.value.text, readings.best);
+      await callAnalyze(currentSeg.value.text, readings.best, false);
       readings.best.text = currentSeg.value.text;
-
-      let corrected = { list: [] };
+      readings.best.title = "Best Guess";
+      
       if (correctText.value) {
-        corrected = await callAnalyze(correctText.value, readings.corr);
-      } else {
-        readings.corr.list = [];
+        await callAnalyze(correctText.value, readings.corr, false);
+        readings.corr.title = "Correct Answer";
+      }
+      else {
+        readings.corr.api_result = { list: [] };
       }
       readings.corr.text = correctText.value;
 
-      const original = await callAnalyze("", readings.raw);
-      readings.raw.text = original.phones;
+
+      await callAnalyze("", readings.raw,false);
+      readings.raw.text = readings.raw.api_result.phones;
+      readings.raw.title = "Raw Answer";
 
       if (!infoDictionary) {
         const response = await fetch(`${APIHOST}/phoneme_info`);
@@ -101,9 +110,9 @@ export function useAnalysis({ selection, onMessage }) {
         }
       }
       const content = {
-        best: bestResult.list,
-        corr: corrected.list,
-        raw: original.list,
+        best: readings.best.api_result.list,
+        corr: readings.corr.api_result.list,
+        raw:  readings.raw.api_result.list,
         dialect: document.getElementById("dialectselect").value,
       };
       const response = await fetch(`${APIHOST}/tips`, {
@@ -122,6 +131,9 @@ export function useAnalysis({ selection, onMessage }) {
     }
   }
 
+  // Look up the active phoneme in a dictionary, and display its definition 
+  // as a combo of text and  href buttons at the bottom of the panel.
+  
   function linkDictionary({ phoneme, index, panelKey }) {
     const reading = readings[panelKey];
     if (!infoDictionary || !infoDictionary[phoneme]) {
@@ -151,6 +163,7 @@ export function useAnalysis({ selection, onMessage }) {
     panelMinimized.value[panelKey] = value;
   }
 
+  // Tips have associated indices for each panel. Highlight that phoneme in each panel.
   function updateTipPanels(tip, lookup = false) {
     phonemePanels.forEach(([panelKey, reading], panelIndex) => {
       const index = tip[panelIndex + 2] ?? -1;

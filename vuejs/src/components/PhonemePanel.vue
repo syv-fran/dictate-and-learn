@@ -9,7 +9,6 @@ defineProps({
   minimized: { type: Boolean, required: true },
   panel: { type: Object, required: true },
   panelKey: { type: String, required: true },
-  panelTitle: { type: String, required: true },
 });
 const emit = defineEmits(["clear-selection", "message", "select-phoneme", "update:minimized"]);
 const { playAudioInside } = useAudioPlayback(message => emit("message", message));
@@ -25,7 +24,7 @@ function selectPhoneme(phoneme, index, panelKey) {
     @click="emit('clear-selection', panelKey)"
   >
     <div class="container analysis-panel-header">
-      <h5 class="mb-0">{{ panelTitle }}</h5>
+      <h5 class="mb-0">{{ panel.title }}</h5>
       <span class="analysis-panel-text">{{ panel.text }}</span>
       <button
         class="btn btn-secondary analysis-panel-synth"
@@ -41,8 +40,8 @@ function selectPhoneme(phoneme, index, panelKey) {
     <button
       type="button"
       class="analysis-panel-minimize btn btn-sm btn-link text-secondary"
-      :aria-label="minimized ? `Expand ${panelTitle}` : `Minimize ${panelTitle}`"
-      :title="minimized ? `Expand ${panelTitle}` : `Minimize ${panelTitle}`"
+      :aria-label="minimized ? `Expand ${panel.title}` : `Minimize ${panel.title}`"
+      :title="minimized ? `Expand ${panel.title}` : `Minimize ${panel.title}`"
       @click.stop="emit('update:minimized', { panelKey, value: !minimized })"
     >
       <font-awesome-icon :icon="minimized ? 'plus' : 'minus'" />

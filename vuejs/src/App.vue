@@ -9,6 +9,7 @@ import WordListPanel from "./components/WordListPanel.vue";
 import { useAnalysis } from "./composables/useAnalysis.js";
 import { useAudioRecorder } from "./composables/useAudioRecorder.js";
 import { useWordSelection } from "./composables/useWordSelection.js";
+import { useAudioPlayback } from "./composables/useAudioPlayback.js";
 
 const APIHOST = import.meta.env.VITE_APP_HOSTNAME || "http://localhost:5000";
 const PRESETFILE = "preset.mp3";
@@ -33,7 +34,8 @@ function addMessage(message) {
 
 const mainAudio = useAudioRecorder("RecAudioPlayer", addMessage);
 const reAudio = useAudioRecorder("ReRecAudioPlayer", addMessage);
-const selection = useWordSelection({ onMessage: addMessage });
+const { setDynamicClip } = useAudioPlayback(addMessage);
+const selection = useWordSelection({ onMessage: addMessage, setDynamicClip });
 const {
   correctText,
   correctWordsList,
@@ -61,21 +63,20 @@ const {
   selectTip,
   tips,
 } = analysis;
-
-let currentProgressSource = null;
+let progressSource = null;
 
 function awaitLogInit() {
   return new Promise((resolve, reject) => {
-    currentProgressSource = new EventSource(`${APIHOST}/progress`);
+    progressSource = new EventSource(`${APIHOST}/progress`);
     let isFirstMessage = true;
-    currentProgressSource.onmessage = async function (event) {
+    progressSource.onmessage = async function (event) {
       addMessage(event.data);
       if (isFirstMessage) {
         isFirstMessage = false;
         resolve();
       }
       if (event.data.includes("READY") || event.data.includes("PARTIAL")) {
-        try {
+        try { // as soon we are told some data is ready, get recognition results!
           const response = await fetch(`${APIHOST}/get_recog`);
           const result = await response.json();
           if (!response.ok) {
@@ -88,14 +89,14 @@ function awaitLogInit() {
           }
           if (result.dialect !== undefined) {
             dialect.value = DIALECTS.includes(result.dialect) ? result.dialect : "";
-          }
+          } // update dialect chooser with deduced language.
         } catch (error) {
           isRecognizing.value = false;
           addMessage(error.message);
         }
       }
     };
-    currentProgressSource.onerror = () => {
+    progressSource.onerror = () => {
       addMessage(`Log error - is server ${APIHOST} running?`);
       isRecognizing.value = false;
       isAnalyzing.value = false;
@@ -106,9 +107,9 @@ function awaitLogInit() {
 
 async function doRecog({ blob, dialect: selectedDialect, model: selectedModel }) {
   try {
-    if (currentProgressSource == null || currentProgressSource.readyState === EventSource.CLOSED) {
+    if (progressSource == null || progressSource.readyState === EventSource.CLOSED) {
       await awaitLogInit();
-    }
+    }  // progressSource could be reconnecting, in which case submit, see if fails...
     isRecognizing.value = true;
     const formData = new FormData();
     formData.append("dialect", selectedDialect);
@@ -130,10 +131,14 @@ async function doRecog({ blob, dialect: selectedDialect, model: selectedModel })
   }
 }
 
-async function callRetry({ blob, audioSrc }) {
-  if (currentProgressSource == null || currentProgressSource.readyState === EventSource.CLOSED) {
+// callRetry: Calls the API with another segment of user supplied audio, 
+// and info as to what it replaces in the original recognition block. Receives text
+// and new time boundaries.
+
+async function callRetry({ blob }) {
+  if (progressSource == null || progressSource.readyState === EventSource.CLOSED) {
     await awaitLogInit();
-  }
+  } // progressSource could be reconnecting, in which case submit, see if fails...
   const formData = new FormData();
   formData.append("prefix", context.value.prefix);
   formData.append("suffix", context.value.suffix);
@@ -149,24 +154,49 @@ async function callRetry({ blob, audioSrc }) {
   });
   const data = await response.json();
   if (!response.ok) {
-    throw new Error("analysis returned " + response.status + data.messsage);
+    throw new Error(`analysis returned ${response.status}: ${data.message}`);
   }
   currentSeg.value.start = data.start;
   currentSeg.value.end = data.end;
-  currentSeg.value.isRetry = true;
-  const segmentAudio = document.getElementById("segAudioPlayer");
-  segmentAudio.src = audioSrc;
-  segmentAudio.currentTime = currentSeg.value.start;
+  setDynamicClip("ReRecAudioPlayer", currentSeg.value.start);
+
   return data;
 }
+
+// getRetry: provides a similar service to getLetters, but with different logic, as we are
+// combining the 2nd attempt audio with information from the initial recognition step.
 
 async function getRetry(recording) {
   try {
     const retryData = await callRetry(recording);
     readings.best.text = retryData.text;
-    await callAnalyze(readings.best.text, readings.best);
-    const rawData = await callAnalyze("", readings.raw);
-    readings.raw.text = rawData.phones;
+    readings.best.title = "Retry Best Guess";
+    await callAnalyze(readings.best.text, readings.best, true);
+
+    if (correctText.value) {
+      await callAnalyze(correctText.value, readings.corr, true);
+      readings.corr.title = "Correct Answer, Retried";
+    }
+
+    readings.raw.title = "Retry Raw";
+    await callAnalyze("", readings.raw, true);
+    readings.raw.text = readings.api_result.phones;
+
+    const content = {
+      best: readings.best.api_result.list,
+      corr: readings.corr.api_result.list,
+      raw: readings.raw.api_result.list,
+      dialect: document.getElementById("dialectselect").value,
+    };
+    const response = await fetch(`${APIHOST}/tips`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(content),
+    });
+    tips.value = await response.json();
+    if (!response.ok) {
+      throw new Error("no tips available:" + tips.value.message);
+    }
   } catch (error) {
     addMessage(error.message);
   }
@@ -176,63 +206,28 @@ async function getRetry(recording) {
 
 <template>
   <div>
-    <RecordingPanel
-      v-model:dialect="dialect"
-      v-model:model="model"
-      :api-host="APIHOST"
-      :is-recognizing="isRecognizing"
-      :preset-file="PRESETFILE"
-      :recorder="mainAudio.recorder"
-      :clear-audio="mainAudio.clearAudio"
-      :load-audio="mainAudio.loadAudio"
-      :sound-pause="mainAudio.soundPause"
-      :sound-record="mainAudio.soundRecord"
-      :sound-stop="mainAudio.soundStop"
-      @recognize="doRecog"
-    />
+    <RecordingPanel v-model:dialect="dialect" v-model:model="model" :api-host="APIHOST" :is-recognizing="isRecognizing"
+      :preset-file="PRESETFILE" :recorder="mainAudio.recorder" :clear-audio="mainAudio.clearAudio"
+      :load-audio="mainAudio.loadAudio" :sound-pause="mainAudio.soundPause" :sound-record="mainAudio.soundRecord"
+      :sound-stop="mainAudio.soundStop" @recognize="doRecog" />
 
-    <WordListPanel
-      v-model:correct-text="correctText"
-      :current-seg="currentSeg"
-      :is-analyzing="isAnalyzing"
-      :is-only-partial-words="isOnlyPartialWords"
-      :words-list="wordsList"
-      :correct-words-list="correctWordsList"
-      :toggle-and-update-seg="toggleAndUpdateSeg"
-      :word-list-reset="wordListReset"
-      :word-list-to-clipboard="wordListToClipboard"
-      @analyze="getLetters"
-      @message="addMessage"
-    />
+    <WordListPanel v-model:correct-text="correctText" :current-seg="currentSeg" :is-analyzing="isAnalyzing"
+      :is-only-partial-words="isOnlyPartialWords" :words-list="wordsList" :correct-words-list="correctWordsList"
+      :toggle-and-update-seg="toggleAndUpdateSeg" :word-list-reset="wordListReset"
+      :word-list-to-clipboard="wordListToClipboard" @analyze="getLetters" @message="addMessage" />
 
-    <AnalysisPanel
-      :readings="readings"
-      :is-tip-selected="isTipSelected"
-      :panel-minimized="panelMinimized"
-      :tips="tips"
-      @clear-selection="analysis.clearReadingSelection"
-      @highlight-tip="highlightTip"
-      @message="addMessage"
-      @select-phoneme="analysis.linkDictionary"
-      @select-tip="selectTip"
-      @update-minimized="analysis.updatePanelMinimized"
-    />
+    <AnalysisPanel :readings="readings" :is-tip-selected="isTipSelected" :panel-minimized="panelMinimized" :tips="tips"
+      @clear-selection="analysis.clearReadingSelection" @highlight-tip="highlightTip" @message="addMessage"
+      @select-phoneme="analysis.linkDictionary" @select-tip="selectTip"
+      @update-minimized="analysis.updatePanelMinimized" />
 
-    <ReRecordPanel
-      v-model:is-radio-full-sentence="isRadioFullSentence"
-      :corr-text="readings.corr.text"
-      :context="context"
-      :recorder="reAudio.recorder"
-      :sound-record="reAudio.soundRecord"
-      :sound-stop="reAudio.soundStop"
-      @retry="getRetry"
-    />
+    <ReRecordPanel v-model:is-radio-full-sentence="isRadioFullSentence" :corr-text="readings.corr.text"
+      :context="context" :recorder="reAudio.recorder" :sound-record="reAudio.soundRecord"
+      :sound-stop="reAudio.soundStop" @retry="getRetry" />
 
     <ProgressLogPanel :messages="messages" />
-    <AppFooter :visible="readings.raw.list.length > 0"
-      v-model:isTickyBoxTicked="isTickyBoxTicked"
-      v-model:provide-prefix="provideContext"
-       />
+    <AppFooter :visible="readings.raw.list.length > 0" v-model:isTickyBoxTicked="isTickyBoxTicked"
+      v-model:provide-context="provideContext" />
   </div>
 </template>
 

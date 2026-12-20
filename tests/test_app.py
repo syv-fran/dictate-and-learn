@@ -289,12 +289,13 @@ def test_actual_audio_with_retry(client, caplog, tmp_path):
         import whisperx
         from whisperx.audio import SAMPLE_RATE
 
-        def extract_audio(array,start_time, end_time):
+        def extract_audio(array,start_time:float, end_time:float) -> io.BytesIO:
             start_sample = int(start_time * SAMPLE_RATE)
             end_sample = int(end_time * SAMPLE_RATE)
             samples = array[start_sample:end_sample]
-            assert samples.size   
-            return speechfunc.save_as_wav(samples,io.BytesIO())
+            assert samples.size  
+            return speechfunc.save_as_wav(samples,io.BytesIO())   
+            
                   
         caplog.clear()
         response: Response = client.get("/static/preset.mp3")
